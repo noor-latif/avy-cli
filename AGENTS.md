@@ -22,3 +22,9 @@ Useful files:
 
 When improving cross-landlord support, add a fixture shaped like the new
 integration rather than special-casing a UUID.
+
+## Pending setup: Paseo worktrees (delete this section once verified)
+
+- Configure `paseo.json` (`worktree.setup` / `teardown` and `scripts` for any dev/build/service commands) and `.worktreeinclude` (any gitignored local files such as `.env*` that new worktrees need). Reference: https://paseo.sh/docs/worktrees.md and https://paseo.sh/docs/worktrees/worktreeinclude.md.
+- If this repo has no build/dev scripts or gitignored local files that a worktree needs, confirm that with Noor or skip creating empty config files.
+- Verify the config parses cleanly (e.g., test worktree creation or `paseo script ls`), commit the setup, and delete this section from `AGENTS.md`.
