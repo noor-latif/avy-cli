@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Record the Avy app's API traffic in Waydroid while a person uses it.
-#   capture.sh up                 start Android, redirect HTTPS, record
+#   capture.sh up [--allow-submit]  start Android, redirect HTTPS, record
 #   capture.sh install DIR        install the base APK and splits found in DIR
 #   capture.sh status             show session, proxy unit and capture file
 #   capture.sh down               remove the redirect, stop recording and Android
+# Case submissions are answered locally unless --allow-submit is given.
 # `up` and `down` use sudo for the container address and two firewall rules.
 set -euo pipefail
 
@@ -32,6 +33,8 @@ connect() {
 }
 
 up() {
+  allow=0
+  [ "${1:-}" = --allow-submit ] && allow=1
   if ! running; then
     setsid waydroid session start >/dev/null 2>&1 &
     for _ in $(seq 1 30); do running && break; sleep 1; done
@@ -51,7 +54,7 @@ up() {
   file="$captures/capture-$(date +%Y%m%d-%H%M%S).jsonl"
   systemctl --user stop "$unit" 2>/dev/null || true
   systemd-run --user --quiet --collect --unit="$unit" \
-    --setenv=AVY_CAPTURE_FILE="$file" --setenv=PYTHONDONTWRITEBYTECODE=1 \
+    --setenv=AVY_CAPTURE_FILE="$file" --setenv=PYTHONDONTWRITEBYTECODE=1 --setenv=AVY_ALLOW_SUBMIT="$allow" \
     "$(command -v mitmdump)" -q --mode transparent --listen-host "$gateway" -p "$port" \
     -s "$here/redact.py"
   sleep 2
@@ -68,7 +71,7 @@ down() {
 }
 
 case "${1:-}" in
-  up) up ;;
+  up) up "${2:-}" ;;
   down) down ;;
   install)
     connect
@@ -77,5 +80,5 @@ case "${1:-}" in
     waydroid status
     systemctl --user is-active "$unit" || true
     ls -t "$captures"/*.jsonl 2>/dev/null | head -1 ;;
-  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,9p' "$0" >&2; exit 2 ;;
 esac

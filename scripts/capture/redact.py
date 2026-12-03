@@ -20,6 +20,7 @@ ENUM = re.compile(r"[A-Za-z][A-Za-z0-9_\-/+.]{0,39}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 JWT = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+")
 DATE = re.compile(r"\d{4}-\d\d-\d\d([T ][\d:.+\-Z]+)?")
+SUBMIT = re.compile(r"/v[12]/contact-form/?(\?|$)")
 # Route words: lowercase letters with separators, or a short version marker.
 WORD = re.compile(r"[A-Za-z_\-]{1,40}|v\d")
 
@@ -182,4 +183,22 @@ class Recorder:
         })
 
 
-addons = [Recorder()]
+def is_submit(method, host, path):
+    """True for the request that files a case with the landlord."""
+    return method == "POST" and bool(HOSTS.search(host)) and bool(SUBMIT.search(path))
+
+
+class SubmitGuard:
+    """Answer case submissions locally unless AVY_ALLOW_SUBMIT=1."""
+
+    def request(self, flow):
+        request = flow.request
+        if os.environ.get("AVY_ALLOW_SUBMIT") == "1":
+            return
+        if is_submit(request.method, request.pretty_host, request.path):
+            from mitmproxy import http
+            flow.response = http.Response.make(
+                503, b'{"status": "blocked by capture"}', {"Content-Type": "application/json"})
+
+
+addons = [SubmitGuard(), Recorder()]

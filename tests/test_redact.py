@@ -51,6 +51,13 @@ class RedactTest(unittest.TestCase):
         self.assertEqual((got["error"], got["field"]), ("required", "FormTypeID"))
         self.assertEqual(got["status"], "case not found for id: # #")
 
+    def test_only_case_submission_is_blocked(self):
+        self.assertTrue(redact.is_submit("POST", "api.avy.se", "/api/v2/contact-form"))
+        self.assertTrue(redact.is_submit("POST", "api.avy.se", "/api/v1/contact-form?x=1"))
+        for method, path in (("GET", "/api/v2/contact-form"), ("POST", "/api/v1/file/upload"),
+                             ("POST", "/api/v1/auth/switch-lease-contract")):
+            self.assertFalse(redact.is_submit(method, "api.avy.se", path))
+
     def test_multipart_keeps_part_names_only(self):
         body = (b'--B\r\nContent-Disposition: form-data; name="file"; filename="home.jpg"\r\n'
                 b"Content-Type: image/jpeg\r\n\r\nBINARY\r\n"

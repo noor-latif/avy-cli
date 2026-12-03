@@ -69,7 +69,7 @@ Android proxy setting, so port 443 from the Android bridge is redirected to
 mitmproxy; only Avy and Google Storage hosts are decrypted.
 
 ```bash
-scripts/capture/capture.sh up           # uses sudo
+scripts/capture/capture.sh up           # uses sudo; case submission blocked
 scripts/capture/capture.sh install DIR  # base APK and splits, first time only
 scripts/capture/capture.sh down         # always run when finished
 ```
@@ -88,6 +88,9 @@ Start every free text with `AVYMAP` so it is recorded verbatim.
 4. Start a new case and step through object, space and fault type; go back and
    change the space once.
 5. Attach one harmless photo and write `AVYMAP` text.
-6. Submit **only** if a real report is wanted, or the landlord has been told it
-   is a test. Otherwise stop at the final screen.
+6. Press submit. The recorder answers `POST .../contact-form` itself with a
+   503, so the request is recorded and no case is filed; the app shows an error.
+   Use `up --allow-submit` only to file a real report. Confirm that ordinary
+   requests are being recorded before pressing submit: without the redirect the
+   app talks to Avy directly.
 7. If the app offers messages on a case, open them without sending.
