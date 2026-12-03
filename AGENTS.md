@@ -17,6 +17,8 @@ Useful files:
 - `avy_login.py` — BankID login and local QR page
 - `tests/test_avy.py` — synthetic schemas, including a non-Vitec integration
 - `docs/api.md` — endpoint map and form field sources
+- `docs/case-reporting.md` — case API map, hazards before filing, and how to
+  record the app with `scripts/capture/capture.sh`
 - `.local/INVESTIGATION.md` — local-only handoff notes (gitignored; not present
   in clones)
 
