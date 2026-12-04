@@ -66,7 +66,9 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
 the mitmproxy CA already in the Android system store) and records through
 `redact.py`, which keeps structure and discards values. Flutter ignores the
 Android proxy setting, so port 443 from the Android bridge is redirected to
-mitmproxy; only Avy and Google Storage hosts are decrypted.
+mitmproxy; only Avy and Google Storage hosts are decrypted. A default-deny host
+firewall also needs UDP 53 and 67 open on the bridge, which `up` adds for the
+session. The Android address comes from DHCP.
 
 ```bash
 scripts/capture/capture.sh up           # uses sudo; case submission blocked
@@ -82,7 +84,8 @@ setup is a one-off: copy `~/.mitmproxy/mitmproxy-ca-cert.pem` to
 
 Start every free text with `AVYMAP` so it is recorded verbatim.
 
-1. Log in (BankID QR scanned from the phone, or email code).
+1. Log in with an email or SMS code. The app's BankID button hands off to a
+   BankID app on the same device and shows no QR, so it cannot finish here.
 2. Open the case list, then one existing case.
 3. Switch to the other lease contract.
 4. Start a new case and step through object, space and fault type; go back and
