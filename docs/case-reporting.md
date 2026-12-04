@@ -18,9 +18,9 @@ Status of each item, as of 2026-12-04:
 | `GET /v2/contact-form/show-open-cases` | live | `{show_open_cases}` |
 | `GET /v2/contact-form/unread-badge` | live | `{show_unread_badge}` |
 | `POST /v2/contact-form` | open | payload accepted by validation; a real submission was never sent |
-| `POST /v1/file/upload` | open | attachments; multipart part names and response unknown (`FileUploadResponse`) |
+| `POST /v1/file/upload` | live | multipart part `file`, returns `{file_url}`, readable without authentication |
 | `POST /v1/auth/fileproxy-access-token` | open | probably for reading attachments |
-| `POST /v1/auth/switch-lease-contract` | live | `{lease_contract_id: int}` returns `{token}`, a new session for that tenancy |
+| `POST /v1/auth/switch-lease-contract` | live | `{lease_contract_id: int}` returns `{token}` for that tenancy and revokes the calling token |
 | `POST /v1/auth/email/auth` | live | `{email}`; mails a 6-digit code, empty response |
 | `POST /v1/auth/email/login` | live | `{email, code}` returns `{token, activated}` |
 | `GET /v1/lease-contract` | live | `lease_contract_id`, `object_id`, `property_object_type`, `address`, `agreement_no`, termination fields |
@@ -72,14 +72,14 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
 
 ## Hazards for agent use
 
-1. **The schema follows the session's tenancy.** With two leases, a session
-   scoped to a parking space offers only that space and its fault types. An
-   agent must check the object and space before filing.
-2. **`case-create` guesses the fault type.** Without `--set`, every select takes
-   the first compatible option, whatever the description says. Until that is
-   fixed, always pass `--set` for object, space and fault type, and show the
-   resolved labels to the user.
-3. **No attachments, case detail or lease switching** in the CLI yet.
+1. **The schema follows the session's tenancy.** With two leases, a session on a
+   parking space offers only that space and its fault types. Run
+   `avy lease-switch` first and check the object label.
+2. **Switching revokes the old token.** Use `lease-switch`, which saves the new
+   one; `raw` refuses the endpoint.
+3. **Cases look irreversible.** File once; after a timeout, check `avy cases`.
+4. **Uploads are public by link.**
+5. **Unverified:** the attachment value inside a filed case.
 
 ## Capture session
 

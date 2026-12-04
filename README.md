@@ -91,38 +91,40 @@ avy cases                      # existing cases
 avy case-types                 # available form types
 avy capabilities [--refresh]   # cached features and form types
 avy form [--type ID] [--options]
-avy case-create "Description" [--type ID] [--key Nej] [--set UUID=VALUE ...] [--confirm]
+avy leases                     # lease contracts
+avy lease-switch ID|TYPE [--confirm]
+avy case-options [--set FIELD=VALUE ...] [--search TEXT]
+avy case-create "Description" [--type ID] [--key Nej] [--set FIELD=VALUE ...] [--attach PATH ...] [--confirm]
+avy case EXTERNAL_FORM_ID [--type ID]
+avy upload PATH [--confirm]
+avy email-login EMAIL [--code CODE] [--confirm]
 avy raw METHOD PATH [--body JSON] [--confirm]
 ```
 
 ### Report a fault
 
 ```bash
-avy form --options                      # options for your tenancy
-avy case-create "Kitchen tap is leaking" # dry run: resolved fields + payload
-avy case-create "Kitchen tap is leaking" --confirm
+avy lease-switch apartment --confirm     # only with more than one tenancy
+avy case-options --search tap            # labels for your tenancy
+avy case-create "Kitchen tap is leaking" --set Room=Kitchen --set Type=Tap \
+  --attach tap.jpg                       # dry run: resolved labels + payload
+# repeat with --confirm to file it
 ```
 
 Field UUIDs, option trees and parent links come from the live form schema. The
 tested path is one tenancy; other Avy landlords use the same schema-driven code
-but are unverified. The CLI picks the first option compatible with the chosen
-parent and answers key/access questions with `Nej`. Override any field shown by
-`form --options`:
+but are unverified.
 
-```bash
-avy case-create "Leaking tap" \
-  --set 'f9364cdc-...=Asfaltering' --key Ja --type 24
-```
-
-`--set UUID=VALUE` is repeatable. VALUE may be an option UUID, external ID or
-label, resolved under the selected parent. Unknown fields, unknown options and
-options that do not fit the parent abort before submission. Required fields are
-filled; optional fields only when overridden or needed as a parent. Text and
-attachment fields send an override as-is. A required attachment needs `--set`.
-
-`--key` defaults to `Nej` (any negative option, such as `No`). Another answer
-must match a label case-insensitively; with no match the run aborts instead of
-selecting `Ja`.
+- A select with more than one option under its parent must be chosen with
+  `--set FIELD=VALUE`. The CLI stops and lists the labels instead of guessing.
+  FIELD is a UUID, source or label; VALUE is a label, external ID or option
+  UUID. Unknown or incompatible choices abort before anything is sent.
+- `--key` defaults to `Nej` (any negative option, such as `No`). Another answer
+  must match a label; with no match the run aborts instead of selecting `Ja`.
+- `--attach PATH` uploads only with `--confirm`, after the whole form resolves.
+  Anyone with an uploaded file's link can read it. How a filed case shows the
+  attachment is not yet confirmed, so check it with `avy case ID`.
+- `lease-switch` revokes the current token and stores the new one.
 
 ### Raw calls
 

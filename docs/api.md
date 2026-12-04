@@ -42,6 +42,19 @@ Notes:
   `/v1/auth/magic-link/login` (`magic_link_token`). Availability depends on
   what the landlord enabled.
 
+Email login (`/v1/auth/email/auth` with `email`, then `/v1/auth/email/login`
+with `email` and `code`) is verified for a landlord that enables it.
+
+### Tenancy and files
+
+`POST /v1/auth/switch-lease-contract` `{"lease_contract_id": <int>}` returns
+`{"token": …}` and **revokes the token that made the call**. Save the new token
+before doing anything else.
+
+`POST /v1/file/upload` takes multipart form data with one file part named
+`file` and returns `{"file_url": …}`. The URL is readable without
+authentication.
+
 ## Capability discovery
 
 `GET /v1/features` returns `flags` (enabled features such as `invoiceTab`,
@@ -130,5 +143,7 @@ Create payload shape (validated against a real tenant):
 `value` key. For options with an empty `uuid` (such as Ja/Nej), send the label
 text as the value.
 
-The CLI discovers UUIDs at runtime. Use `case-create` without `--confirm` to
-check the selected values for your tenancy before submitting.
+The CLI discovers UUIDs at runtime. Use `case-options` and `case-create`
+without `--confirm` to check the selected values before submitting. It sends
+each uploaded `file_url` as a value of the form's `file` field; that part is
+**unverified** against a filed case.

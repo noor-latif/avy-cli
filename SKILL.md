@@ -9,7 +9,11 @@ Python 3.9+. Install with `pip install git+https://github.com/noor-latif/avy-cli
 From a checkout, `python3 avy.py` and `python3 avy-login.py` are equivalent
 once the package dependencies are installed.
 
-Run `avy-login`, open the printed localhost URL, and have the user scan the
+Without a browser: `avy email-login EMAIL --confirm` mails a code, then
+`avy email-login EMAIL --code CODE --confirm` stores the session (only where the
+landlord enables email login).
+
+Otherwise run `avy-login`, open the printed localhost URL, and have the user scan the
 live QR and approve in their own BankID app. Check that BankID names Avy as
 the relying party. The token is stored at `~/.avy/token.json` (mode `0600`).
 
@@ -27,14 +31,40 @@ avy cases
 avy case-types
 avy capabilities
 avy form --options
-avy case-create "Description of fault"
+avy leases
+avy lease-switch apartment            # dry run; --confirm replaces the session
+avy case-options --search "text"      # labels that fit your --set choices
+avy case-create "Description" --set FIELD=LABEL --attach photo.jpg
+avy case EXTERNAL_FORM_ID
 avy raw GET /v1/message/list
 ```
 
+## Filing a case
+
+1. `avy leases`, then `avy lease-switch <id or type> --confirm` for the right
+   tenancy. The form follows the session's tenancy. Switching revokes the old
+   token and saves the new one; never call the switch endpoint any other way.
+2. `avy cases` and make sure the fault is not already reported.
+3. `avy case-options`, narrowing with `--set FIELD=LABEL` and `--search`, until
+   object, space and fault type are chosen from real labels.
+4. Dry run `avy case-create` with the text in the landlord's language, every
+   `--set`, and `--attach` for photos. Show the user the resolved labels, the
+   text, the files and the key answer.
+5. Only after approval add `--confirm`, once. A case cannot be edited or
+   cancelled here. After a timeout, check `avy cases` before retrying.
+6. Confirm with `avy cases` and `avy case ID` that text and files arrived.
+
+Uploaded files are readable by anyone who has their link. Attaching files to a
+case is not yet confirmed against a filed case; check step 6.
+
+If Avy answers `unable to get AccessToken`, the landlord's property system is
+unreachable from Avy; wait and retry later.
+
 - Preview a case without `--confirm`. Show the user the resolved fields
   privately and add `--confirm` only after explicit approval.
-- Inspect `form --options`; repeat `--set UUID=VALUE` to override fields.
+- Repeat `--set FIELD=VALUE` to choose fields; FIELD is a UUID, source or label.
   Selects accept a label, external ID or option UUID under the chosen parent.
+  A select with more than one fitting option must be set; the CLI never guesses.
   Optional fields are only sent if overridden or needed as a parent; a
   required attachment needs an explicit value. Invalid fields or options abort.
 - `--key` defaults to `Nej` and fails if no negative option matches. Never
