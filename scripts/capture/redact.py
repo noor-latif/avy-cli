@@ -14,7 +14,8 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 MARKER = "AVYMAP"
 HOSTS = re.compile(r"(^|\.)(avy\.(se|io|link)|storage\.googleapis\.com)$", re.I)
 # Values under these keys are schema vocabulary, not personal data.
-SAFE_KEYS = {"type", "source", "signing_mode", "content_type", "mime_type"}
+SAFE_KEYS = {"type", "source", "signing_mode", "content_type", "mime_type",
+             "message_type", "entry_point", "event"}
 SAFE_HEADERS = {"accept", "content-type", "user-agent"}
 ENUM = re.compile(r"[A-Za-z][A-Za-z0-9_\-/+.]{0,39}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -98,7 +99,26 @@ class Redactor:
         try:
             return self.value(json.loads(content))
         except ValueError:
-            return {"opaque": kind or "unknown", "bytes": len(content)}
+            return self.stream(content) or {"opaque": kind or "unknown", "bytes": len(content)}
+
+    def stream(self, content):
+        """Redact server-sent events or newline-delimited JSON, line by line."""
+        events, parsed = [], False
+        for line in content.decode(errors="replace").splitlines():
+            field, colon, rest = line.partition(":")
+            if colon and field == "event":
+                events.append(self.value(rest.strip(), "event"))
+                continue
+            data = rest.strip() if colon and field == "data" else line.strip()
+            if not data:
+                continue
+            try:
+                value = json.loads(data)
+                parsed = parsed or isinstance(value, dict)
+                events.append(self.value(value))
+            except ValueError:
+                events.append(self.text(data))
+        return {"stream": events} if parsed else None
 
     def multipart(self, content, content_type):
         match = re.search(r'boundary="?([^";]+)', content_type)

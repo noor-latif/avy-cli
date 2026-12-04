@@ -58,6 +58,15 @@ class RedactTest(unittest.TestCase):
                              ("POST", "/api/v1/auth/switch-lease-contract")):
             self.assertFalse(redact.is_submit(method, "api.avy.se", path))
 
+    def test_streamed_replies_keep_structure(self):
+        body = (b'event: message\ndata: {"message_type": "DISPATCH", "text": "Synthetic reply"}\n\n'
+                b'data: {"message_type": "CHAT_ANSWER", "n": 1}\n')
+        got = self.r.body(body, "text/event-stream")["stream"]
+        self.assertEqual(got[0], "message")
+        self.assertEqual([e["message_type"] for e in got[1:]], ["DISPATCH", "CHAT_ANSWER"])
+        self.assertNotIn("Synthetic", json.dumps(got))
+        self.assertEqual(self.r.body(b"plain words", "text/plain")["opaque"], "text/plain")
+
     def test_multipart_keeps_part_names_only(self):
         body = (b'--B\r\nContent-Disposition: form-data; name="file"; filename="home.jpg"\r\n'
                 b"Content-Type: image/jpeg\r\n\r\nBINARY\r\n"
