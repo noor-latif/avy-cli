@@ -335,6 +335,8 @@ def create_case(args):
     if file_field:
         payload["fields"][file_field] = [{"value": upload_file(p)} for p in attachments]
     emit(call("POST", "/v2/contact-form", payload))
+    print("Sent. The case can take a while to appear in avy cases, and the reply may carry no "
+          "case id. Do not submit it again.", file=sys.stderr)
 
 
 def _pairs(items):

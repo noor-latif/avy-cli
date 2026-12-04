@@ -17,7 +17,7 @@ Status of each item, as of 2026-12-04:
 | `GET /v2/contact-form/{form_id}` | binary | detail for cases with a non-zero `form_id` |
 | `GET /v2/contact-form/show-open-cases` | live | `{show_open_cases}` |
 | `GET /v2/contact-form/unread-badge` | live | `{show_unread_badge}` |
-| `POST /v2/contact-form` | open | payload accepted by validation; a real submission was never sent |
+| `POST /v2/contact-form` | live | accepted a real case with an attachment; see below. Appearance in the case list is not yet confirmed |
 | `POST /v1/file/upload` | live | multipart part `file`, returns `{file_url}`, readable without authentication |
 | `POST /v1/auth/fileproxy-access-token` | open | probably for reading attachments |
 | `POST /v1/auth/switch-lease-contract` | live | `{lease_contract_id: int}` returns `{token}` for that tenancy and revokes the calling token |
@@ -49,6 +49,22 @@ The CLI's 20 s timeout reports this as "Could not reach the Avy API".
 
 The `config` object of `GET /v1/features` carries the landlord's issue-report
 email address (`issue_reporting_email_to_address`).
+
+## First API submission (2026-12-04)
+
+Payload: `form_type_id` and `fields`, with the uploaded `file_url` as the value
+of the `file` field. The reply came after 3 s with `status: "created"`,
+`form_id: 0`, `external_form_id: ""`, an empty `title`, and `field_data`
+echoing every value. The case was not in `GET /v2/contact-form` during the next
+11 minutes. Do not treat a missing list entry as a failed submission, and do not
+resubmit.
+
+Older cases from the app show attachments as `Attachment 1: <url>` lines inside
+the description, with an empty file answer. The app contains no such text, so
+the server most likely writes them (inferred).
+
+The case list answered `[]` for this tenancy while the property system was
+failing, so an empty list does not prove there are no cases.
 
 ## Form schema
 

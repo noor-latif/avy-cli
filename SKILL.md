@@ -52,7 +52,9 @@ avy raw GET /v1/message/list
    text, the files and the key answer.
 5. Only after approval add `--confirm`, once. A case cannot be edited or
    cancelled here. After a timeout, check `avy cases` before retrying.
-6. Confirm with `avy cases` and `avy case ID` that text and files arrived.
+6. The create reply can say `status: created` with `form_id` 0 and no external
+   id, and the case may not be listed for a long time. Never resubmit; check
+   `avy cases` later, then `avy case ID` for the text and the attachment.
 
 Uploaded files are readable by anyone who has their link. Attaching files to a
 case is not yet confirmed against a filed case; check step 6.
