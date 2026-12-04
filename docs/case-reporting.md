@@ -1,8 +1,8 @@
 # Case reporting: API map and capture guide
 
-Status of each item, as of 2026-12-03:
+Status of each item, as of 2026-12-04:
 
-- **live**: observed with a read-only call against a real tenancy
+- **live**: observed against a real tenancy (read-only call, or the recorded app)
 - **binary**: route or name found in app 3.0.62 (`libapp.so`), not exercised
 - **open**: needs a capture of the app doing it
 
@@ -20,14 +20,35 @@ Status of each item, as of 2026-12-03:
 | `POST /v2/contact-form` | open | payload accepted by validation; a real submission was never sent |
 | `POST /v1/file/upload` | open | attachments; multipart part names and response unknown (`FileUploadResponse`) |
 | `POST /v1/auth/fileproxy-access-token` | open | probably for reading attachments |
-| `POST /v1/auth/switch-lease-contract` | open | changes which tenancy the session acts for |
+| `POST /v1/auth/switch-lease-contract` | live | `{lease_contract_id: int}` returns `{token}`, a new session for that tenancy |
+| `POST /v1/auth/email/auth` | live | `{email}`; mails a 6-digit code, empty response |
+| `POST /v1/auth/email/login` | live | `{email, code}` returns `{token, activated}` |
 | `GET /v1/lease-contract` | live | `lease_contract_id`, `object_id`, `property_object_type`, `address`, `agreement_no`, termination fields |
 | `GET /v1/tenants/apartments` | live | list, one entry per tenancy |
-| `/v1/chatbot/start-conversation`, `/v1/chatbot/message-v2/`, `GET /v1/chatbot/message/{conversation_id}` | binary | case detail carries `conversation_id` and `messaging_enabled` |
+| `GET /v1/chatbot/agent/config` | live | assistant instructions and report template |
+| `POST /v1/chatbot/start-conversation` | live (failed) | `{entry_point: str, entry_point_id: form_type_id}`; success response not yet seen |
+| `/v1/chatbot/message-v2/`, `GET /v1/chatbot/message/{conversation_id}` | binary | streamed replies; case detail carries `conversation_id` and `messaging_enabled` |
 | `GET /v1/contact-form` | live | legacy v1 forms, empty here |
 
 No cancel, edit or close route for a v2 case appears in the binary, so treat a
 submitted case as irreversible through this client.
+
+## How the app files a case
+
+For the tested tenancy, "create" opens a chat assistant, not the native form:
+`GET /v2/contact-form/type/{id}` (no options), then
+`POST /v1/chatbot/start-conversation`. The binary has dispatch messages, a
+confirm-details modal and a chat form state. Which request finally files the
+case is **unverified**.
+
+Vitec-backed calls (case list, form options, start-conversation) can take 30 s
+or more. On 2026-12-04 options and start-conversation returned HTTP 500
+`failed getting vitec field options ... unable to get AccessToken` for both the
+app and the CLI, while profile and the schema without options answered at once.
+The CLI's 20 s timeout reports this as "Could not reach the Avy API".
+
+The `config` object of `GET /v1/features` carries the landlord's issue-report
+email address (`issue_reporting_email_to_address`).
 
 ## Form schema
 
@@ -93,6 +114,9 @@ Start every free text with `AVYMAP` so it is recorded verbatim.
 5. Attach one harmless photo and write `AVYMAP` text.
 6. Press submit. The recorder answers `POST .../contact-form` itself with a
    503, so the request is recorded and no case is filed; the app shows an error.
+   This block does **not** cover the chat assistant: until its filing request is
+   known, do not tap any confirm or send-case control there without approval to
+   file a real report.
    Use `up --allow-submit` only to file a real report. Confirm that ordinary
    requests are being recorded before pressing submit: without the redirect the
    app talks to Avy directly.
