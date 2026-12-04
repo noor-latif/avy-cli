@@ -321,7 +321,8 @@ def create_case(args):
                "fields": {uuid: [{"value": value}] for uuid, value in fields.items()}}
     if not args.confirm:
         if file_field:
-            payload["fields"][file_field] = [{"value": f"<upload of {Path(p).name}>"} for p in attachments]
+            _attach(schema, payload, args.description, file_field,
+                    [f"<upload of {Path(p).name}>" for p in attachments])
         print("DRY RUN - nothing uploaded or submitted. Re-run with --confirm to create the case.\n")
         for field in schema["fields"]:
             uuid = field["uuid"]
@@ -333,10 +334,26 @@ def create_case(args):
         emit(payload)
         return
     if file_field:
-        payload["fields"][file_field] = [{"value": upload_file(p)} for p in attachments]
+        # Check the description can carry links before anything is uploaded.
+        _attach(schema, {"fields": dict(payload["fields"])}, args.description, file_field, attachments)
+        _attach(schema, payload, args.description, file_field, [upload_file(p) for p in attachments])
     emit(call("POST", "/v2/contact-form", payload))
     print("Sent. The case can take a while to appear in avy cases, and the reply may carry no "
           "case id. Do not submit it again.", file=sys.stderr)
+
+
+def _attach(schema, payload, description, file_field, links):
+    """Put links in the file field and, like the app's cases, in the description.
+
+    A case filed with the file field alone showed no attachment afterwards.
+    """
+    payload["fields"][file_field] = [{"value": link} for link in links]
+    text = [f["uuid"] for f in schema["fields"] if (f.get("type") or "").lower() == "textarea"
+            and payload["fields"].get(f["uuid"]) == [{"value": description}]]
+    if len(text) != 1:
+        raise SystemExit("--attach needs one description field to carry the links")
+    lines = "\n".join(f"Attachment {n}: {link}" for n, link in enumerate(links, 1))
+    payload["fields"][text[0]] = [{"value": f"{description}\n\n{lines}"}]
 
 
 def _pairs(items):

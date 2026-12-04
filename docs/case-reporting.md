@@ -17,7 +17,7 @@ Status of each item, as of 2026-12-04:
 | `GET /v2/contact-form/{form_id}` | binary | detail for cases with a non-zero `form_id` |
 | `GET /v2/contact-form/show-open-cases` | live | `{show_open_cases}` |
 | `GET /v2/contact-form/unread-badge` | live | `{show_unread_badge}` |
-| `POST /v2/contact-form` | live | accepted a real case with an attachment; see below. Appearance in the case list is not yet confirmed |
+| `POST /v2/contact-form` | live | filed a real case; the listed case differed from the payload, see below |
 | `POST /v1/file/upload` | live | multipart part `file`, returns `{file_url}`, readable without authentication |
 | `POST /v1/auth/fileproxy-access-token` | open | probably for reading attachments |
 | `POST /v1/auth/switch-lease-contract` | live | `{lease_contract_id: int}` returns `{token}` for that tenancy and revokes the calling token |
@@ -59,9 +59,15 @@ echoing every value. The case was not in `GET /v2/contact-form` during the next
 11 minutes. Do not treat a missing list entry as a failed submission, and do not
 resubmit.
 
+It appeared about 70 minutes later with `status: created`, not matching the
+payload: the description had a leading bullet and tab and **no attachment
+line**, and the fault type read `Se` (apparently `Se notering`) instead of the
+one sent. Who or what changed it is unknown.
+
 Older cases from the app show attachments as `Attachment 1: <url>` lines inside
-the description, with an empty file answer. The app contains no such text, so
-the server most likely writes them (inferred).
+the description, with an empty file answer. Sending the `file_url` in the file
+field alone did not produce such a line. `case-create --attach` now also appends
+those lines to the description (**unverified** against a filed case).
 
 The case list answered `[]` for this tenancy while the property system was
 failing, so an empty list does not prove there are no cases.
@@ -95,7 +101,8 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
    one; `raw` refuses the endpoint.
 3. **Cases look irreversible.** File once; after a timeout, check `avy cases`.
 4. **Uploads are public by link.**
-5. **Unverified:** the attachment value inside a filed case.
+5. **Check the listed case.** Fault type and text can differ from what was sent,
+   and the attachment-line method is unverified.
 
 ## Capture session
 

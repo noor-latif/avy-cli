@@ -122,8 +122,8 @@ but are unverified.
 - `--key` defaults to `Nej` (any negative option, such as `No`). Another answer
   must match a label; with no match the run aborts instead of selecting `Ja`.
 - `--attach PATH` uploads only with `--confirm`, after the whole form resolves.
-  Anyone with an uploaded file's link can read it. How a filed case shows the
-  attachment is not yet confirmed, so check it with `avy case ID`.
+  Anyone with an uploaded file's link can read it. The links are also appended
+  to the description; check the filed case with `avy case ID`.
 - `lease-switch` revokes the current token and stores the new one.
 
 ### Raw calls

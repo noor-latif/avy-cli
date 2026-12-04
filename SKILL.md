@@ -56,8 +56,10 @@ avy raw GET /v1/message/list
    id, and the case may not be listed for a long time. Never resubmit; check
    `avy cases` later, then `avy case ID` for the text and the attachment.
 
-Uploaded files are readable by anyone who has their link. Attaching files to a
-case is not yet confirmed against a filed case; check step 6.
+Uploaded files are readable by anyone who has their link. `--attach` also adds
+`Attachment N: <link>` lines to the description, as the app's own cases have.
+That is not yet confirmed against a filed case; check step 6, including the
+fault type, which can differ from what was sent.
 
 If Avy answers `unable to get AccessToken`, the landlord's property system is
 unreachable from Avy; wait and retry later.

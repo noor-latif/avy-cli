@@ -228,6 +228,8 @@ class CliTests(unittest.TestCase):
             self.assertIn(b'name="file"', calls[1][2])
             self.assertIn(b"synthetic-bytes", calls[1][2])
             self.assertEqual(calls[2][2]["fields"]["lime-files-uuid"], [{"value": link["file_url"]}])
+            self.assertEqual(calls[2][2]["fields"]["lime-desc-uuid"],
+                             [{"value": f"Sink is leaking\n\nAttachment 1: {link['file_url']}"}])
             with self.assertRaises(SystemExit):
                 self.run_cli((*argv, "--set", "typ=missing", "--confirm"))
             with self.assertRaisesRegex(SystemExit, "file field"):
