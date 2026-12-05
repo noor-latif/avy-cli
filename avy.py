@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from avy_photo import MetadataError, strip_metadata
+
 API_BASE = os.environ.get("AVY_API_BASE", "https://api.avy.se/api").rstrip("/")
 TOKEN_FILE = Path(os.environ.get("AVY_TOKEN_FILE", "~/.avy/token.json")).expanduser()
 CAP_FILE = Path(os.environ.get("AVY_CAPABILITIES_FILE", "~/.avy/capabilities.json")).expanduser()
@@ -271,9 +273,13 @@ def select_form_type(explicit=None, *, only=False):
     return visible[0]["form_type_id"]
 
 
-def upload_file(path):
-    """Upload one attachment and return its URL (readable by anyone who has it)."""
-    content = Path(path).read_bytes()
+def upload_file(path, content=None):
+    """Upload one attachment and return its URL (readable by anyone who has it).
+
+    ``content`` replaces the file's own bytes under the same name.
+    """
+    if content is None:
+        content = Path(path).read_bytes()
     name = re.sub(r'[\r\n"\\]', "_", Path(path).name)
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
     boundary = "avy" + secrets.token_hex(16)
@@ -549,7 +555,20 @@ def _check_summary(question, plan, asked):
     return options[0]["text"]
 
 
-def _chat_to_summary(form_id, plan):
+def _clean_attachments(paths):
+    """Read each attachment and strip photo metadata; return {path: (bytes, stripped)}."""
+    files = {}
+    for path in paths:
+        content = Path(path).read_bytes()
+        try:
+            clean = strip_metadata(content)
+        except MetadataError as exc:
+            raise SystemExit(f"Cannot attach {path}: {exc}") from None
+        files[path] = (content, False) if clean is None else (clean, True)
+    return files
+
+
+def _chat_to_summary(form_id, plan, files):
     """Answer the chat's questions until it shows a summary that matches the plan."""
     start = call("POST", CHAT_START, {"entry_point": "dynamic_form_agent", "entry_point_id": form_id})
     conversation_id = start.get("conversation_id") if isinstance(start, dict) else None
@@ -560,7 +579,7 @@ def _chat_to_summary(form_id, plan):
     while not question.get("confirmation_required"):
         field = _asked_field(plan, question, {uuid for uuid, _ in asked})
         if field["paths"]:
-            expected = [upload_file(path) for path in field["paths"]]
+            expected = [upload_file(path, files[path][0]) for path in field["paths"]]
             message = f"[{', '.join(expected)}]"
         else:
             message, expected = _reply_to(field, question)
@@ -574,6 +593,10 @@ def _chat_to_summary(form_id, plan):
 def case_chat(args):
     """File a case through Avy's chat, as the app does."""
     attachments = _readable(args.attach)
+    files = _clean_attachments(attachments)
+    for path, (_, stripped) in files.items():
+        print(f"{Path(path).name}: " + ("photo metadata removed before upload" if stripped else
+              "not a JPEG or PNG, so it is uploaded unchanged, metadata included"), file=sys.stderr)
     form_id = select_form_type(args.type, only=True)
     schema = call("GET", f"/v2/contact-form/type/{form_id}?include_options=true")
     plan = chat_plan(schema, args.description.strip(), args.key,
@@ -582,13 +605,13 @@ def case_chat(args):
         print("DRY RUN - no chat opened, nothing uploaded or sent. --to-summary answers the chat "
               "and stops at its summary; --confirm also sends Submit, which files the case.\n")
         for field in plan:
-            files = ", ".join(f"<upload of {Path(p).name}>" for p in field["paths"])
-            print(f"  {field['label']}: {files or field['answer'] or '(skip)'}")
+            uploads = ", ".join(f"<upload of {Path(p).name}>" for p in field["paths"])
+            print(f"  {field['label']}: {uploads or field['answer'] or '(skip)'}")
         return
 
     stopped = "Submit was not sent."
     try:
-        conversation_id, summary, submit = _chat_to_summary(form_id, plan)
+        conversation_id, summary, submit = _chat_to_summary(form_id, plan, files)
     except ApiError as exc:
         raise ApiError(f"{exc}. {stopped}", exc.body) from None
     except SystemExit as exc:

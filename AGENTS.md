@@ -15,6 +15,7 @@ Useful files:
 
 - `avy.py` — CLI, case payload construction and capability cache
 - `avy_login.py` — BankID login and local QR page
+- `avy_photo.py` — metadata removal for `case-chat` photo uploads
 - `tests/test_avy.py` — synthetic schemas, including a non-Vitec integration
 - `docs/api.md` — endpoint map and form field sources
 - `docs/case-reporting.md` — case API map, hazards before filing, and how to

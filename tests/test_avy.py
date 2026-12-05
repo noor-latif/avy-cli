@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from avy import ApiError, build_fields, call, main
+from test_photo import SECRET, exif, jpeg
 
 # A different landlord / integration family (Lime) with the same shape as
 # other integrations but no Vitec names or UUIDs.
@@ -302,6 +303,7 @@ class FakeChat:
         self.order, self.change, self.submit = order, change, submit
         self.form_types = form_types
         self.calls, self.sent, self.answers, self.uploads = [], [], [], 0
+        self.bodies = []
 
     def __call__(self, method, path, body=None, **kwargs):
         self.calls.append((method, path))
@@ -310,6 +312,7 @@ class FakeChat:
         if path.startswith("/v2/contact-form/type/"):
             return LIME_SCHEMA
         if path == "/v1/file/upload":
+            self.bodies.append(body)
             self.uploads += 1
             return {"file_url": f"https://files.invalid/{self.uploads}.jpg"}
         if path == "/v1/chatbot/start-conversation":
@@ -413,6 +416,24 @@ class CaseChatTests(unittest.TestCase):
                                             "Submit"])
         self.assertEqual(server.sent.count("Submit"), 1)
         self.assertTrue(json.loads(out)["submitted"])
+
+    def test_photos_are_uploaded_without_metadata(self):
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as photo:
+            photo.write(jpeg(exif("<", 1)))
+            photo.flush()
+            _, server = self.chat("--attach", photo.name, "--to-summary")
+        self.assertIn(jpeg(), server.bodies[0])
+        self.assertNotIn(SECRET, server.bodies[0])
+
+    def test_uncleanable_photo_stops_before_any_request(self):
+        with tempfile.NamedTemporaryFile(suffix=".heic") as photo:
+            photo.write(b"\x00\x00\x00\x18ftypheic" + SECRET)
+            photo.flush()
+            for extra in ((), ("--to-summary",), ("--confirm",)):
+                server = FakeChat()
+                with self.assertRaisesRegex(SystemExit, "convert it to JPEG"):
+                    self.chat("--attach", photo.name, *extra, server=server)
+                self.assertEqual(server.calls, [])
 
     def test_without_attachment_the_file_question_is_skipped(self):
         _, server = self.chat("--confirm")

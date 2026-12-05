@@ -12,7 +12,7 @@ check: test
 	bash scripts/check-secrets.sh
 
 lint:
-	python3 -m compileall -q avy.py avy-login.py avy_login.py tests
+	python3 -m compileall -q avy.py avy-login.py avy_login.py avy_photo.py tests
 
 login:
 	.venv/bin/avy-login

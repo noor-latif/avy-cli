@@ -103,12 +103,20 @@ that differs from the answers.
 Run live with `--to-summary` on 2026-12-05 with one image, two images and no
 file; each summary matched, and the case list was identical before and after.
 
+Before upload, `avy_photo.py` strips metadata from JPEG and PNG files without
+re-encoding: only what draws the picture is kept (including the ICC colour
+profile), the EXIF rotation is written back alone, and anything after the image
+end, such as a second picture or a motion-photo video, is cut. Other picture
+and video formats and damaged images are refused before any request. A live
+`--to-summary` run with a generated image carrying a synthetic GPS position
+served back a file without it, with identical pixels. The app also resizes to
+768x1024; the CLI does not.
+
 **Unverified:**
 
 - Sending `Submit` from the CLI, until the next real report.
 - How a filed case shows two files, or a file that is not an image.
-- A large original photo. The CLI uploads the file unchanged, metadata
-  included; the app resizes first.
+- A large original photo: the CLI strips metadata but does not resize.
 - Skipping an optional question other than the file one, and other landlords.
 - That nothing reaches the landlord before `Submit` (assumed).
 
@@ -175,7 +183,7 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
 3. **Cases look irreversible.** File once; after a timeout, check `avy cases`.
    An open chat is not resumed: a new `case-chat` run starts over and uploads
    again.
-4. **Uploads are public by link.**
+4. **Uploads are public by link.** Only `case-chat` strips photo metadata.
 5. **Check the listed case.** Fault type and text can differ from what was sent,
    and the attachment-line method is unverified.
 

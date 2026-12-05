@@ -16,4 +16,4 @@ avy = "avy:main"
 avy-login = "avy_login:main"
 
 [tool.setuptools]
-py-modules = ["avy", "avy_login"]
+py-modules = ["avy", "avy_login", "avy_photo"]

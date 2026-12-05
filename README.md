@@ -136,9 +136,13 @@ but are unverified.
 - `--key` defaults to `Nej` (any negative option, such as `No`). Another answer
   must match a label; with no match the run aborts instead of selecting `Ja`.
 - `--attach PATH` uploads only with `--to-summary` or `--confirm`, after the
-  whole form resolves. Anyone with an uploaded file's link can read it, and the
-  file is sent unchanged: strip location metadata from photos first.
+  whole form resolves. Anyone with an uploaded file's link can read it.
   `case-create` also appends the links to the description.
+- `case-chat` removes metadata (location, camera, comments, thumbnails) from
+  JPEG and PNG attachments before upload without re-encoding the picture, and
+  keeps the rotation. HEIC, WebP, GIF, TIFF and video are refused; convert
+  photos to JPEG. Other files, such as PDF, are sent unchanged. `case-create`
+  and `upload` send every file unchanged.
 - `lease-switch` revokes the current token and stores the new one.
 
 ### Raw calls
