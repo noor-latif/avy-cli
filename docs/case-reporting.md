@@ -103,8 +103,8 @@ that differs from the answers.
 Run live with `--to-summary` on 2026-12-05 with one image, two images and no
 file; each summary matched, and the case list was identical before and after.
 
-Before upload, `avy_photo.py` strips metadata from JPEG and PNG files without
-re-encoding: only what draws the picture is kept (including the ICC colour
+Before upload (`case-chat`, `case-create` and `upload`), `avy_photo.py` strips
+metadata from JPEG and PNG files without re-encoding: only what draws the picture is kept (including the ICC colour
 profile), the EXIF rotation is written back alone, and anything after the image
 end, such as a second picture or a motion-photo video, is cut. Other picture
 and video formats and damaged images are refused before any request. A live
@@ -183,7 +183,8 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
 3. **Cases look irreversible.** File once; after a timeout, check `avy cases`.
    An open chat is not resumed: a new `case-chat` run starts over and uploads
    again.
-4. **Uploads are public by link.** Only `case-chat` strips photo metadata.
+4. **Uploads are public by link.** The CLI strips JPEG and PNG metadata;
+   `raw` cannot upload files, and other file types keep theirs.
 5. **Check the listed case.** Fault type and text can differ from what was sent,
    and the attachment-line method is unverified.
 

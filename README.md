@@ -138,11 +138,11 @@ but are unverified.
 - `--attach PATH` uploads only with `--to-summary` or `--confirm`, after the
   whole form resolves. Anyone with an uploaded file's link can read it.
   `case-create` also appends the links to the description.
-- `case-chat` removes metadata (location, camera, comments, thumbnails) from
-  JPEG and PNG attachments before upload without re-encoding the picture, and
-  keeps the rotation. HEIC, WebP, GIF, TIFF and video are refused; convert
-  photos to JPEG. Other files, such as PDF, are sent unchanged. `case-create`
-  and `upload` send every file unchanged.
+- `case-chat`, `case-create` and `upload` remove metadata (location, camera,
+  comments, thumbnails) from JPEG and PNG files before upload without
+  re-encoding the picture, and keep the rotation. HEIC, WebP, GIF, TIFF and
+  video are refused; convert photos to JPEG. Other files, such as PDF, are sent
+  unchanged.
 - `lease-switch` revokes the current token and stores the new one.
 
 ### Raw calls

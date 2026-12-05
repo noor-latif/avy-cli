@@ -273,13 +273,11 @@ def select_form_type(explicit=None, *, only=False):
     return visible[0]["form_type_id"]
 
 
-def upload_file(path, content=None):
-    """Upload one attachment and return its URL (readable by anyone who has it).
+def upload_file(path, content):
+    """Upload an attachment and return its URL (readable by anyone who has it).
 
-    ``content`` replaces the file's own bytes under the same name.
+    ``content`` comes from prepare_attachments; ``path`` only names the file.
     """
-    if content is None:
-        content = Path(path).read_bytes()
     name = re.sub(r'[\r\n"\\]', "_", Path(path).name)
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
     boundary = "avy" + secrets.token_hex(16)
@@ -294,11 +292,26 @@ def upload_file(path, content=None):
     return url
 
 
-def _readable(paths):
+def prepare_attachments(paths):
+    """Read each attachment and strip photo metadata; return {path: bytes to upload}.
+
+    Run this before any request, so a file that cannot be cleaned stops the whole command.
+    """
     for path in paths:
         if not os.path.isfile(path) or not os.access(path, os.R_OK):
             raise SystemExit(f"Cannot read attachment: {path}")
-    return paths
+    files = {}
+    for path in paths:
+        content = Path(path).read_bytes()
+        try:
+            clean = strip_metadata(content)
+        except MetadataError as exc:
+            raise SystemExit(f"Cannot attach {path}: {exc}") from None
+        files[path] = content if clean is None else clean
+        note = ("not a JPEG or PNG, so it is uploaded unchanged, metadata included"
+                if clean is None else "photo metadata removed before upload")
+        print(f"{Path(path).name}: {note}", file=sys.stderr)
+    return files
 
 
 def switch_lease(selector, confirm):
@@ -343,7 +356,8 @@ def email_login(email, code, confirm):
 
 
 def create_case(args):
-    attachments = _readable(args.attach)
+    attachments = args.attach
+    files = prepare_attachments(attachments)
     form_id = select_form_type(args.type)
     schema = call("GET", f"/v2/contact-form/type/{form_id}?include_options=true")
     overrides = resolve_overrides(schema, _pairs(args.set))
@@ -371,7 +385,8 @@ def create_case(args):
     if file_field:
         # Check the description can carry links before anything is uploaded.
         _attach(schema, {"fields": dict(payload["fields"])}, args.description, file_field, attachments)
-        _attach(schema, payload, args.description, file_field, [upload_file(p) for p in attachments])
+        _attach(schema, payload, args.description, file_field,
+                [upload_file(p, files[p]) for p in attachments])
     emit(call("POST", "/v2/contact-form", payload))
     print("Sent. The case can take a while to appear in avy cases, and the reply may carry no "
           "case id. Do not submit it again.", file=sys.stderr)
@@ -555,19 +570,6 @@ def _check_summary(question, plan, asked):
     return options[0]["text"]
 
 
-def _clean_attachments(paths):
-    """Read each attachment and strip photo metadata; return {path: (bytes, stripped)}."""
-    files = {}
-    for path in paths:
-        content = Path(path).read_bytes()
-        try:
-            clean = strip_metadata(content)
-        except MetadataError as exc:
-            raise SystemExit(f"Cannot attach {path}: {exc}") from None
-        files[path] = (content, False) if clean is None else (clean, True)
-    return files
-
-
 def _chat_to_summary(form_id, plan, files):
     """Answer the chat's questions until it shows a summary that matches the plan."""
     start = call("POST", CHAT_START, {"entry_point": "dynamic_form_agent", "entry_point_id": form_id})
@@ -579,7 +581,7 @@ def _chat_to_summary(form_id, plan, files):
     while not question.get("confirmation_required"):
         field = _asked_field(plan, question, {uuid for uuid, _ in asked})
         if field["paths"]:
-            expected = [upload_file(path, files[path][0]) for path in field["paths"]]
+            expected = [upload_file(path, files[path]) for path in field["paths"]]
             message = f"[{', '.join(expected)}]"
         else:
             message, expected = _reply_to(field, question)
@@ -592,11 +594,8 @@ def _chat_to_summary(form_id, plan, files):
 
 def case_chat(args):
     """File a case through Avy's chat, as the app does."""
-    attachments = _readable(args.attach)
-    files = _clean_attachments(attachments)
-    for path, (_, stripped) in files.items():
-        print(f"{Path(path).name}: " + ("photo metadata removed before upload" if stripped else
-              "not a JPEG or PNG, so it is uploaded unchanged, metadata included"), file=sys.stderr)
+    attachments = args.attach
+    files = prepare_attachments(attachments)
     form_id = select_form_type(args.type, only=True)
     schema = call("GET", f"/v2/contact-form/type/{form_id}?include_options=true")
     plan = chat_plan(schema, args.description.strip(), args.key,
@@ -823,9 +822,9 @@ def _run(args):
     elif args.cmd == "lease-switch":
         switch_lease(args.lease, args.confirm)
     elif args.cmd == "upload":
-        _readable([args.path])
+        files = prepare_attachments([args.path])
         if args.confirm:
-            emit({"file_url": upload_file(args.path)})
+            emit({"file_url": upload_file(args.path, files[args.path])})
         else:
             print("DRY RUN - nothing uploaded. Anyone with the resulting link can read the file.",
                   file=sys.stderr)

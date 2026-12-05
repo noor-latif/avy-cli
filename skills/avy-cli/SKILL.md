@@ -63,11 +63,11 @@ Still unverified: Submit sent from the CLI (until the next real report; say so
 and check that case carefully), how a filed case shows two files or a non-image,
 and other landlords.
 
-Uploaded files are readable by anyone who has their link. `case-chat` strips
-metadata, including location, from JPEG and PNG photos and keeps the rotation;
-it refuses HEIC, WebP, GIF, TIFF and video, so convert photos to JPEG. Other
-files, such as PDF, keep their metadata. `case-create` and `upload` send every
-file unchanged. What is visible in the picture is not touched.
+Uploaded files are readable by anyone who has their link. `case-chat`,
+`case-create` and `upload` strip metadata, including location, from JPEG and PNG
+photos and keep the rotation; they refuse HEIC, WebP, GIF, TIFF and video, so
+convert photos to JPEG. Other files, such as PDF, keep their metadata. What is
+visible in the picture is not touched.
 
 File with `case-chat`, not `case-create`: the one case filed through the form
 route arrived with a changed fault type and text and without its photo.

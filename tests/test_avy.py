@@ -240,6 +240,31 @@ class CliTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Cannot read"):
             self.run_cli((*self.CASE_ARGS, "--attach", "/nonexistent/photo.png", "--confirm"))
 
+    def test_upload_and_case_create_strip_photo_metadata(self):
+        link = {"file_url": "https://files.invalid/synthetic"}
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as photo:
+            photo.write(jpeg(exif("<", 1)))
+            photo.flush()
+            for argv in (("upload", photo.name), (*self.CASE_ARGS, "--attach", photo.name)):
+                with self.subTest(argv[0]):
+                    _, err, calls = self.run_cli((*argv, "--confirm"), response=link)
+                    body = next(c[2] for c in calls if c[1] == "/v1/file/upload")
+                    self.assertIn(jpeg(), body)
+                    self.assertNotIn(SECRET, body)
+                    self.assertIn("metadata removed", err)
+
+    def test_upload_and_case_create_refuse_uncleanable_photos(self):
+        with tempfile.NamedTemporaryFile(suffix=".heic") as photo:
+            photo.write(b"\x00\x00\x00\x18ftypheic" + SECRET)
+            photo.flush()
+            for argv in (("upload", photo.name), (*self.CASE_ARGS, "--attach", photo.name)):
+                for extra in ((), ("--confirm",)):
+                    with self.subTest(argv[0], extra=extra), mock.patch("avy.call") as request, \
+                            mock.patch("sys.argv", ["avy.py", *argv, *extra]), \
+                            self.assertRaisesRegex(SystemExit, "convert it to JPEG"):
+                        main()
+                    request.assert_not_called()
+
     def test_lease_switch_saves_the_new_token(self):
         leases = [{"lease_contract_id": 1, "property_object_type": "apartment"},
                   {"lease_contract_id": 2, "property_object_type": "garage"}]
