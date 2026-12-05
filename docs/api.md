@@ -117,14 +117,23 @@ These names are landlord-specific. The app also contains `balder_*`,
 source or UUID if the tool should work for multiple landlords — read the
 schema with `?include_options=true` and follow `parent_field_uuid` links.
 
-List and create:
+List:
 
 ```
 GET  /v2/contact-form
-POST /v2/contact-form
 ```
 
-Create payload shape (validated against a real tenant):
+File the way the app does, through its chat (`avy case-chat`; message shapes in
+[case-reporting.md](case-reporting.md#how-the-app-files-a-case)):
+
+```
+POST /v1/chatbot/start-conversation          {"entry_point": "dynamic_form_agent", "entry_point_id": form_type_id}
+POST /v1/chatbot/message-v2/{conversation_id}  {"message": "..."}   one per answer, then "Submit"
+```
+
+There is also a direct form route, `POST /v2/contact-form`. The one case filed
+through it arrived with a different fault type and text and without its photo.
+Its payload shape (validated against a real tenant):
 
 ```json
 {
@@ -143,7 +152,7 @@ Create payload shape (validated against a real tenant):
 `value` key. For options with an empty `uuid` (such as Ja/Nej), send the label
 text as the value.
 
-The CLI discovers UUIDs at runtime. Use `case-options` and `case-create`
-without `--confirm` to check the selected values before submitting. It sends
+The CLI discovers UUIDs at runtime. Use `case-options` and `case-chat`
+without a flag to check the selected values before filing. `case-create` sends
 each uploaded `file_url` as a value of the form's `file` field; that part is
 **unverified** against a filed case.

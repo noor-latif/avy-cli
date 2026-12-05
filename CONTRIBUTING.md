@@ -24,8 +24,10 @@ devcontainer installs the package and dependencies automatically.
 2. **No new network destinations.** All HTTP must go to the configured
    `AVY_API_BASE`. No telemetry, no analytics, no third-party CDNs in runtime
    code.
-3. **Side effects require confirmation.** `case-create` and non-read `raw`
-   calls are dry runs by default and act only with `--confirm`.
+3. **Side effects require confirmation.** `case-chat`, `case-create` and
+   non-read `raw` calls are dry runs by default and file or send only with
+   `--confirm`. The one exception is `case-chat --to-summary`, which uploads
+   attachments and opens a chat but can never submit it.
 4. **No hardcoded landlord data.** Field UUIDs, option trees and form types
    must be discovered from the live schema at runtime. See the synthetic
    schemas in `tests/test_avy.py`.

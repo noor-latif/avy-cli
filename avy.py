@@ -3,6 +3,7 @@
 import argparse
 import base64
 import datetime
+import http.client
 import json
 import mimetypes
 import os
@@ -19,9 +20,14 @@ from pathlib import Path
 API_BASE = os.environ.get("AVY_API_BASE", "https://api.avy.se/api").rstrip("/")
 TOKEN_FILE = Path(os.environ.get("AVY_TOKEN_FILE", "~/.avy/token.json")).expanduser()
 CAP_FILE = Path(os.environ.get("AVY_CAPABILITIES_FILE", "~/.avy/capabilities.json")).expanduser()
-# Case and upload calls go through the landlord's property system and are slow.
-SLOW_PATHS = ("/contact-form", "/file/upload")
+# Case, chat and upload calls go through the landlord's property system and are slow.
+SLOW_PATHS = ("/contact-form", "/chatbot/", "/file/upload")
 SWITCH_PATH = "/v1/auth/switch-lease-contract"
+CHAT_START = "/v1/chatbot/start-conversation"
+CHAT_MESSAGE = "/v1/chatbot/message-v2/"
+# The chat files the case when it receives this answer to its summary.
+SUBMIT_WORD = "submit"
+SUMMARY_FIELD = re.compile(r"^\*\*(.+?)\*\*:", re.M)
 
 KEY_HINTS = re.compile(r"(key|nyckel|access|tilltr[aä]de|(?:\b|_)other\b)", re.I)
 READ_COMMANDS = {
@@ -55,19 +61,43 @@ def get_token():
     raise SystemExit(f"No usable token in {TOKEN_FILE}. Run avy-login first.")
 
 
-def _response_body(response):
-    raw = response.read().decode(errors="replace")
+def _decode(raw):
     try:
         return json.loads(raw)
     except ValueError:
         return raw
 
 
-def call(method, path, body=None, *, authenticated=True, content_type=None):
+def _events(lines):
+    """Data payloads of a server-sent event stream, up to Avy's closing EOF event."""
+    events, data = [], []
+    for raw in lines:
+        line = raw.decode(errors="replace").rstrip("\r\n")
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip(" "))
+            continue
+        if data:
+            events.append(_decode("\n".join(data)))
+            data = []
+        if line.replace(" ", "") == "event:EOF":
+            break
+    if data:
+        events.append(_decode("\n".join(data)))
+    return events
+
+
+def _response_body(response):
+    if response.headers and response.headers.get_content_type() == "text/event-stream":
+        return _events(response)
+    return _decode(response.read().decode(errors="replace"))
+
+
+def call(method, path, body=None, *, authenticated=True, content_type=None,
+         accept="application/json"):
     if not path.startswith("/") or path.startswith("//"):
         raise SystemExit("API path must start with a single '/'")
     data = body if content_type else json.dumps(body).encode() if body is not None else None
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": accept}
     if authenticated:
         headers["Authorization"] = "Bearer " + get_token()
     if data is not None:
@@ -80,7 +110,7 @@ def call(method, path, body=None, *, authenticated=True, content_type=None):
     except urllib.error.HTTPError as exc:
         with exc:
             raise ApiError(f"Avy returned HTTP {exc.code}", _response_body(exc)) from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         if isinstance(exc, socket.timeout) or isinstance(getattr(exc, "reason", None), socket.timeout):
             hint = "" if method in ("GET", "HEAD", "OPTIONS") else \
                 " The write may still have happened; check before retrying."
@@ -227,13 +257,17 @@ def build_fields(schema, description, key_answer="Nej", overrides=None):
     return chosen
 
 
-def select_form_type(explicit=None):
+def select_form_type(explicit=None, *, only=False):
+    """The explicit type, else the first visible one; only=True refuses to pick between several."""
     if explicit is not None:
         return explicit
     types = call("GET", "/v2/contact-form/type")
     visible = [t for t in types if t.get("show_in_ui", True)]
     if not visible:
         raise SystemExit("No visible case form types for this tenancy")
+    if only and len(visible) > 1:
+        listed = ", ".join(f"{t['form_type_id']} ({t.get('name')})" for t in visible)
+        raise SystemExit(f"Choose a form with --type: {listed}")
     return visible[0]["form_type_id"]
 
 
@@ -309,12 +343,7 @@ def create_case(args):
     overrides = resolve_overrides(schema, _pairs(args.set))
     file_field = None
     if attachments:
-        files = [f for f in schema["fields"] if (f.get("type") or "").lower() == "file"]
-        if len(files) != 1:
-            raise SystemExit(f"--attach needs exactly one file field; this form has {len(files)}")
-        file_field = files[0]["uuid"]
-        if file_field in overrides:
-            raise SystemExit("Use either --attach or --set for the file field, not both")
+        file_field = _attachment_field(schema, overrides)
         overrides[file_field] = "<pending upload>"
     fields = build_fields(schema, args.description, args.key, overrides)
     payload = {"form_type_id": form_id,
@@ -340,6 +369,249 @@ def create_case(args):
     emit(call("POST", "/v2/contact-form", payload))
     print("Sent. The case can take a while to appear in avy cases, and the reply may carry no "
           "case id. Do not submit it again.", file=sys.stderr)
+
+
+def _attachment_field(schema, overrides):
+    files = [f for f in schema["fields"] if _kind(f) == "file"]
+    if len(files) != 1:
+        raise SystemExit(f"--attach needs exactly one file field; this form has {len(files)}")
+    if files[0]["uuid"] in overrides:
+        raise SystemExit("Use either --attach or --set for the file field, not both")
+    return files[0]["uuid"]
+
+
+def _kind(field):
+    kind = (field.get("type") or "").lower()
+    if field.get("options") or kind == "select":
+        return "select"
+    return "file" if kind == "file" else "text"
+
+
+def chat_plan(schema, description, key_answer, overrides, attachments):
+    """Decide the answer to every form field before the chat is opened."""
+    overrides = dict(overrides)
+    fields = schema["fields"]
+    file_field = _attachment_field(schema, overrides) if attachments else None
+    if file_field:
+        overrides[file_field] = "<pending upload>"
+    elif any(_kind(f) == "file" and f["uuid"] in overrides for f in fields):
+        raise SystemExit("The chat takes files only through --attach")
+    text_areas = [f["uuid"] for f in fields
+                  if (f.get("type") or "").lower() == "textarea" and f["uuid"] not in overrides]
+    if len(text_areas) != 1:
+        raise SystemExit(f"The description needs exactly one free textarea; this form has "
+                         f"{len(text_areas)}. Fill the others with --set.")
+    overrides[text_areas[0]] = description
+    values = build_fields(schema, description, key_answer, overrides)
+
+    plan = []
+    for field in fields:
+        uuid, kind, label = field["uuid"], _kind(field), _name(field)
+        entry = {"uuid": uuid, "kind": kind, "label": label, "answer": None,
+                 "external_ids": set(), "paths": attachments if uuid == file_field else []}
+        plan.append(entry)
+        if uuid not in values or kind == "file":
+            continue
+        if kind == "text":
+            if uuid not in overrides:
+                raise SystemExit(f"Set {label!r} with --set {uuid}=VALUE")
+            entry["answer"] = values[uuid].strip()
+        else:
+            options = _compatible(field, values.get(field.get("parent_field_uuid")))
+            text = next(o.get("option") for o in options if _option_value(o) == values[uuid])
+            same = [o for o in options if o.get("option") == text]
+            if len({_option_value(o) for o in same}) != 1:
+                raise SystemExit(f"{label!r} has different options both labelled {text!r}; "
+                                 "the chat cannot tell them apart")
+            entry["answer"] = text
+            entry["external_ids"] = {str(o["external_id"]) for o in same if o.get("external_id")}
+        if not entry["answer"] or _is_submit(entry["answer"]):
+            raise SystemExit(f"{label!r} cannot be answered with {entry['answer']!r} in the chat")
+    return plan
+
+
+def _is_submit(message):
+    return message.strip().casefold() == SUBMIT_WORD
+
+
+def _post_message(conversation_id, message):
+    # Headers as the app sends them: a JSON body labelled as text, answered by an event stream.
+    return call("POST", CHAT_MESSAGE + urllib.parse.quote(conversation_id, safe=""),
+                json.dumps({"message": message}, ensure_ascii=False).encode(),
+                content_type="text/plain; charset=utf-8", accept="text/event-stream")
+
+
+def _answer(conversation_id, message):
+    """Send one answer to a question. This route can never file the case."""
+    if _is_submit(message):
+        raise SystemExit("Refusing to send Submit as an answer")
+    return _post_message(conversation_id, message)
+
+
+def _question(events):
+    """The one thing Avy asks in a reply; anything else stops the chat."""
+    asked = []
+    for event in events if isinstance(events, list) else []:
+        if not isinstance(event, dict):
+            continue
+        if event.get("conversation_disabled"):
+            raise SystemExit("Avy closed the conversation unexpectedly; check avy cases")
+        asked += [m for m in event.get("messages") or []
+                  if m.get("text") or m.get("options") or m.get("message_type") != "CHAT_ANSWER"]
+    if len(asked) != 1:
+        raise SystemExit("Unexpected reply from the chat: "
+                         + json.dumps(asked or events, ensure_ascii=False)[:600])
+    return asked[0]
+
+
+def _option_data(option):
+    return option.get("data") or {}
+
+
+def _asked_field(plan, question, done):
+    """Identify the form field a question is about."""
+    uuids = {_option_data(o).get("field_uuid") for o in question.get("options") or []} - {None, ""}
+    kind = question.get("message_type")
+    if uuids:
+        found = [f for f in plan if kind == "CHAT_ANSWER_OPTIONS" and f["kind"] == "select"
+                 and uuids == {f["uuid"]}]
+    else:
+        expected = {"QUESTION": "text", "CHAT_ANSWER_FILE": "file"}.get(kind)
+        found = [f for f in plan if f["kind"] == expected and f["label"] == question.get("text")
+                 and f["uuid"] not in done]
+    if len(found) != 1 or found[0]["uuid"] in done:
+        raise SystemExit(f"Unexpected question from the chat: {question.get('text')!r} ({kind})")
+    return found[0]
+
+
+def _reply_to(field, question):
+    """Return the message for a question without attachments, and what the summary should show."""
+    label, answer = field["label"], field["answer"]
+    options = question.get("options") or []
+    if answer is None:
+        skips = [o.get("text") for o in options if not _option_data(o).get("field_uuid")
+                 and str(o.get("text")).casefold() == "skip"]
+        if question.get("required") is False and len(skips) == 1:
+            return skips[0], None
+        raise SystemExit(f"The chat asks {label!r} and there is no answer; use --set or --attach")
+    if field["kind"] == "select":
+        offered = {(str(_option_data(o).get("external_id") or ""), _option_data(o).get("value"))
+                   for o in options
+                   if o.get("text") == answer and _option_data(o).get("field_uuid") == field["uuid"]}
+        if len(offered) != 1:
+            raise SystemExit(f"The chat offers {len(offered)} different options {answer!r} "
+                             f"for {label!r}")
+        external_id = next(iter(offered))[0]
+        if external_id and field["external_ids"] and external_id not in field["external_ids"]:
+            raise SystemExit(f"The chat's {answer!r} for {label!r} is not the option in the form")
+    return answer, answer
+
+
+def _section_matches(value, expected):
+    if expected is None:
+        return value == "-"  # how the summary shows a skipped question
+    if isinstance(expected, str):
+        return value == expected.strip()
+    for link in expected:
+        value, count = re.subn(r"!?\[[^\]]*\]\(<?" + re.escape(link) + r">?\)", "", value)
+        if count != 1:
+            return False
+    return not value.strip()
+
+
+def _check_summary(question, plan, asked):
+    """Compare Avy's summary with what was answered; return the label of its submit button."""
+    text = (question.get("text") or "").replace("\r\n", "\n")
+    options = question.get("options") or []
+
+    def differs(why):
+        raise SystemExit(f"The summary differs from the answers: {why}\n\n{text}")
+
+    missing = [f["label"] for f in plan
+               if (f["answer"] is not None or f["paths"]) and f["uuid"] not in {a[0] for a in asked}]
+    if missing:
+        differs(f"never asked: {', '.join(missing)}")
+    marks = list(SUMMARY_FIELD.finditer(text))
+    ends = [m.start() for m in marks[1:]] + [len(text)]
+    sections = [(m.group(1).strip(), text[m.end():end].strip()) for m, end in zip(marks, ends)]
+    labels = {f["uuid"]: f["label"].strip() for f in plan}
+    for uuid, expected in asked:
+        if sections and sections[0][0] == labels[uuid]:
+            if not _section_matches(sections.pop(0)[1], expected):
+                differs(f"{labels[uuid]!r} is not what was answered")
+        elif expected is not None:
+            differs(f"{labels[uuid]!r} is missing or out of order")
+    if sections:
+        differs(f"unexpected entry {sections[0][0]!r}")
+    if len(options) != 1 or not _is_submit(str(options[0].get("text"))) \
+            or str(_option_data(options[0]).get("submit_value")).casefold() != SUBMIT_WORD:
+        differs("its only button is not Submit")
+    return options[0]["text"]
+
+
+def _chat_to_summary(form_id, plan):
+    """Answer the chat's questions until it shows a summary that matches the plan."""
+    start = call("POST", CHAT_START, {"entry_point": "dynamic_form_agent", "entry_point_id": form_id})
+    conversation_id = start.get("conversation_id") if isinstance(start, dict) else None
+    if not conversation_id:
+        raise SystemExit("Avy started no conversation")
+    asked = []
+    question = _question([start])
+    while not question.get("confirmation_required"):
+        field = _asked_field(plan, question, {uuid for uuid, _ in asked})
+        if field["paths"]:
+            expected = [upload_file(path) for path in field["paths"]]
+            message = f"[{', '.join(expected)}]"
+        else:
+            message, expected = _reply_to(field, question)
+        asked.append((field["uuid"], expected))
+        question = _question(_answer(conversation_id, message))
+        print(f"Answered {field['label']!r}", file=sys.stderr)
+    submit = _check_summary(question, plan, asked)
+    return conversation_id, question["text"], submit
+
+
+def case_chat(args):
+    """File a case through Avy's chat, as the app does."""
+    attachments = _readable(args.attach)
+    form_id = select_form_type(args.type, only=True)
+    schema = call("GET", f"/v2/contact-form/type/{form_id}?include_options=true")
+    plan = chat_plan(schema, args.description.strip(), args.key,
+                     resolve_overrides(schema, _pairs(args.set)), attachments)
+    if not (args.to_summary or args.confirm):
+        print("DRY RUN - no chat opened, nothing uploaded or sent. --to-summary answers the chat "
+              "and stops at its summary; --confirm also sends Submit, which files the case.\n")
+        for field in plan:
+            files = ", ".join(f"<upload of {Path(p).name}>" for p in field["paths"])
+            print(f"  {field['label']}: {files or field['answer'] or '(skip)'}")
+        return
+
+    stopped = "Submit was not sent."
+    try:
+        conversation_id, summary, submit = _chat_to_summary(form_id, plan)
+    except ApiError as exc:
+        raise ApiError(f"{exc}. {stopped}", exc.body) from None
+    except SystemExit as exc:
+        raise SystemExit(f"{exc}\n{stopped}") from None
+    result = {"form_type_id": form_id, "conversation_id": conversation_id,
+              "submitted": False, "summary": summary}
+    if not args.confirm:
+        emit(result)
+        print(f"Stopped at the summary. {stopped}", file=sys.stderr)
+        return
+
+    unsure = "Submit was sent once and the case may be filed. Do not run this again; check avy cases."
+    print("Sending Submit once", file=sys.stderr)
+    try:
+        events = _post_message(conversation_id, submit)
+    except ApiError as exc:
+        raise ApiError(f"{exc}. {unsure}", exc.body) from None
+    if not any(isinstance(e, dict) and e.get("conversation_disabled") is True
+               for e in (events if isinstance(events, list) else [])):
+        emit(events)
+        raise SystemExit(f"Avy did not close the conversation. {unsure}")
+    emit({**result, "submitted": True, "reply": events})
+    print("Filed. Check it with avy cases and avy case ID. Do not run this again.", file=sys.stderr)
 
 
 def _attach(schema, payload, description, file_field, links):
@@ -431,7 +703,7 @@ def main():
     raw.add_argument("--body", help="JSON request body")
     raw.add_argument("--confirm", action="store_true", help="send a non-read request")
 
-    create = sub.add_parser("case-create", help="report an issue")
+    create = sub.add_parser("case-create", help="report an issue through the form route")
     create.add_argument("description")
     create.add_argument("--type", type=int, help="form type id")
     create.add_argument("--key", default="Nej", help="answer to key/access questions")
@@ -440,6 +712,19 @@ def main():
     create.add_argument("--attach", action="append", default=[], metavar="PATH",
                         help="attach a file (repeatable)")
     create.add_argument("--confirm", action="store_true", help="actually submit")
+
+    chat = sub.add_parser("case-chat", help="report an issue through the app's chat (preferred)")
+    chat.add_argument("description")
+    chat.add_argument("--type", type=int, help="form type id")
+    chat.add_argument("--key", default="Nej", help="answer to key/access questions")
+    chat.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE",
+                      help="choose a field value; FIELD is a UUID, source or label (repeatable)")
+    chat.add_argument("--attach", action="append", default=[], metavar="PATH",
+                      help="attach a file (repeatable)")
+    send = chat.add_mutually_exclusive_group()
+    send.add_argument("--to-summary", action="store_true",
+                      help="answer the chat and stop at its summary, without filing")
+    send.add_argument("--confirm", action="store_true", help="also send Submit, filing the case")
 
     options = sub.add_parser("case-options", help="list the options that fit your choices")
     options.add_argument("--type", type=int, help="form type id")
@@ -498,6 +783,8 @@ def _run(args):
             emit(call(method, args.path, body))
     elif args.cmd == "case-create":
         create_case(args)
+    elif args.cmd == "case-chat":
+        case_chat(args)
     elif args.cmd == "case-options":
         form_id = select_form_type(args.type)
         schema = call("GET", f"/v2/contact-form/type/{form_id}?include_options=true")

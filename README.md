@@ -94,7 +94,8 @@ avy form [--type ID] [--options]
 avy leases                     # lease contracts
 avy lease-switch ID|TYPE [--confirm]
 avy case-options [--set FIELD=VALUE ...] [--search TEXT]
-avy case-create "Description" [--type ID] [--key Nej] [--set FIELD=VALUE ...] [--attach PATH ...] [--confirm]
+avy case-chat "Description" [--type ID] [--key Nej] [--set FIELD=VALUE ...] [--attach PATH ...] [--to-summary | --confirm]
+avy case-create "Description" [same options] [--confirm]
 avy case EXTERNAL_FORM_ID [--type ID]
 avy upload PATH [--confirm]
 avy email-login EMAIL [--code CODE] [--confirm]
@@ -106,10 +107,23 @@ avy raw METHOD PATH [--body JSON] [--confirm]
 ```bash
 avy lease-switch apartment --confirm     # only with more than one tenancy
 avy case-options --search tap            # labels for your tenancy
-avy case-create "Kitchen tap is leaking" --set Room=Kitchen --set Type=Tap \
-  --attach tap.jpg                       # dry run: resolved labels + payload
-# repeat with --confirm to file it
+avy case-chat "Kitchen tap is leaking" --set Room=Kitchen --set Type=Tap \
+  --attach tap.jpg                       # dry run: resolved answers, no writes
+# --to-summary uploads and answers Avy's chat, then stops before Submit
+# --confirm does the same and sends Submit, which files the case
 ```
+
+File with `case-chat`: it uses the chat the app uses. The CLI has run it up to
+the summary against a real tenancy; **sending `Submit` from the CLI is still
+unverified**, so check the listed case after the first real report.
+`case-create` posts the form directly; the one case filed that way arrived with
+a changed fault type and text and no photo.
+
+`case-chat` answers whichever field Avy asks about and checks the summary
+against your answers. It stops before `Submit` on anything unexpected, never
+retries `Submit`, and needs `--type` if several forms are visible. A stopped or
+`--to-summary` run leaves an unsubmitted chat behind; the next run starts a new
+one.
 
 Field UUIDs, option trees and parent links come from the live form schema. The
 tested path is one tenancy; other Avy landlords use the same schema-driven code
@@ -121,9 +135,10 @@ but are unverified.
   UUID. Unknown or incompatible choices abort before anything is sent.
 - `--key` defaults to `Nej` (any negative option, such as `No`). Another answer
   must match a label; with no match the run aborts instead of selecting `Ja`.
-- `--attach PATH` uploads only with `--confirm`, after the whole form resolves.
-  Anyone with an uploaded file's link can read it. The links are also appended
-  to the description; check the filed case with `avy case ID`.
+- `--attach PATH` uploads only with `--to-summary` or `--confirm`, after the
+  whole form resolves. Anyone with an uploaded file's link can read it, and the
+  file is sent unchanged: strip location metadata from photos first.
+  `case-create` also appends the links to the description.
 - `lease-switch` revokes the current token and stores the new one.
 
 ### Raw calls

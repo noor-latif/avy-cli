@@ -1,3 +1,5 @@
+import copy
+import email.message
 import io
 import json
 import re
@@ -7,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from avy import build_fields, main
+from avy import ApiError, build_fields, call, main
 
 # A different landlord / integration family (Lime) with the same shape as
 # other integrations but no Vitec names or UUIDs.
@@ -283,6 +285,229 @@ class CliTests(unittest.TestCase):
                     ("raw", method, "/v1/features"), response={"flags": []})
                 self.assertEqual(calls, [(method, "/v1/features", None)])
                 self.assertEqual(json.loads(out), {"flags": []})
+
+
+class FakeChat:
+    """A synthetic Avy form chat, shaped like the live replies.
+
+    It asks LIME_SCHEMA in ``order`` and shows a summary. ``change`` edits any
+    outgoing question, to model a server that does something unexpected.
+    """
+
+    ORDER = ("lime-object-uuid", "lime-room-uuid", "lime-type-uuid",
+             "lime-desc-uuid", "lime-key-uuid", "lime-files-uuid")
+
+    def __init__(self, order=ORDER, change=None, submit=None, form_types=None):
+        self.fields = {f["uuid"]: f for f in LIME_SCHEMA["fields"]}
+        self.order, self.change, self.submit = order, change, submit
+        self.form_types = form_types
+        self.calls, self.sent, self.answers, self.uploads = [], [], [], 0
+
+    def __call__(self, method, path, body=None, **kwargs):
+        self.calls.append((method, path))
+        if path == "/v2/contact-form/type":
+            return self.form_types
+        if path.startswith("/v2/contact-form/type/"):
+            return LIME_SCHEMA
+        if path == "/v1/file/upload":
+            self.uploads += 1
+            return {"file_url": f"https://files.invalid/{self.uploads}.jpg"}
+        if path == "/v1/chatbot/start-conversation":
+            return {"conversation_id": "chat-1", "messages": [self.question()]}
+        assert path == "/v1/chatbot/message-v2/chat-1", path
+        message = json.loads(body)["message"]
+        self.sent.append(message)
+        if len(self.answers) == len(self.order):
+            if isinstance(self.submit, Exception):
+                raise self.submit
+            return self.submit or [{"messages": [], "conversation_disabled": True}]
+        self.answers.append(message)
+        placeholder = {"messages": [{"text": "", "message_type": "CHAT_ANSWER"}]}
+        return [placeholder, {"messages": [self.question()]}]
+
+    def question(self):
+        if len(self.answers) == len(self.order):
+            question = self.summary()
+        else:
+            field = self.fields[self.order[len(self.answers)]]
+            label = field.get("label") or field["source"]
+            question = {"text": label, "required": field["required"]}
+            if field["type"] == "select":
+                question["message_type"] = "CHAT_ANSWER_OPTIONS"
+                question["options"] = [
+                    {"text": o["option"], "data": {"field_uuid": field["uuid"], "value": o["option"],
+                                                   "external_id": o.get("external_id", "")}}
+                    for o in field["options"]]
+            elif field["type"] == "file":
+                question["message_type"] = "CHAT_ANSWER_FILE"
+                question["options"] = [{"text": "Skip"}]
+            else:
+                question["message_type"] = "QUESTION"
+        question = copy.deepcopy(question)
+        if self.change:
+            self.change(question)
+        return question
+
+    def summary(self):
+        text = "Here is a summary.\n\n"
+        for uuid, answer in zip(self.order, self.answers):
+            field = self.fields[uuid]
+            label = field.get("label") or field["source"]
+            if field["type"] != "file":
+                text += f"**{label}**: {answer}\n\n"
+            elif answer == "Skip":
+                text += f"**{label}**: -\n\n"
+            else:
+                images = "".join(f"![Image](<{link}>)\n" for link in answer[1:-1].split(", "))
+                text += f"**{label}**: \n\n{images}\n"
+        return {"text": text, "message_type": "CHAT_ANSWER_OPTIONS", "confirmation_required": True,
+                "options": [{"text": "Submit", "data": {"submit_value": "submit"}}]}
+
+
+def on_summary(edit):
+    return lambda q: edit(q) if q.get("confirmation_required") else None
+
+
+def on_question(text, edit):
+    return lambda q: edit(q) if q.get("text") == text else None
+
+
+def rewrite(old, new):
+    return on_summary(lambda q: q.update(text=q["text"].replace(old, new)))
+
+
+class CaseChatTests(unittest.TestCase):
+    ARGS = ("case-chat", "Det läcker under diskbänken.", "--type", "7")
+
+    def chat(self, *extra, server=None, argv=ARGS):
+        server = server or FakeChat()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("avy.call", side_effect=server), \
+                mock.patch("sys.argv", ["avy.py", *argv, *extra]), \
+                redirect_stdout(out), redirect_stderr(err):
+            main()
+        return out.getvalue(), server
+
+    def test_dry_run_only_reads(self):
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as photo:
+            out, server = self.chat("--attach", photo.name)
+        self.assertEqual(server.calls, [("GET", "/v2/contact-form/type/7?include_options=true")])
+        self.assertIn("DRY RUN", out)
+        self.assertIn("Utrymme: Kök", out)
+        self.assertIn("<upload of ", out)
+
+    def test_to_summary_answers_what_is_asked_and_stops(self):
+        order = ("lime-key-uuid", "lime-desc-uuid", "lime-object-uuid",
+                 "lime-room-uuid", "lime-type-uuid", "lime-files-uuid")
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as photo:
+            out, server = self.chat("--attach", photo.name, "--to-summary",
+                                    server=FakeChat(order=order))
+        self.assertEqual(server.sent, ["Nej", "Det läcker under diskbänken.", "Fastighet A",
+                                       "Kök", "Vattenläcka", "[https://files.invalid/1.jpg]"])
+        self.assertFalse(json.loads(out)["submitted"])
+
+    def test_confirm_sends_submit_once_and_last(self):
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as photo:
+            out, server = self.chat("--attach", photo.name, "--attach", photo.name, "--confirm")
+        self.assertEqual(server.sent[-2:], ["[https://files.invalid/1.jpg, https://files.invalid/2.jpg]",
+                                            "Submit"])
+        self.assertEqual(server.sent.count("Submit"), 1)
+        self.assertTrue(json.loads(out)["submitted"])
+
+    def test_without_attachment_the_file_question_is_skipped(self):
+        _, server = self.chat("--confirm")
+        self.assertEqual(server.sent[-2:], ["Skip", "Submit"])
+        self.assertEqual(server.uploads, 0)
+
+    def test_only_confirm_ever_sends_submit(self):
+        for extra in ((), ("--to-summary",)):
+            _, server = self.chat(*extra)
+            self.assertFalse([m for m in server.sent if m.casefold() == "submit"])
+        with self.assertRaises(SystemExit):
+            self.chat("--to-summary", "--confirm")
+
+    def test_anything_unexpected_stops_before_submit(self):
+        def option(**changes):
+            def edit(q):
+                twin = copy.deepcopy(q["options"][0])
+                twin["data"].update(changes)
+                q["options"].append(twin)
+            return edit
+
+        cases = {
+            "Unexpected question": on_question("Beskrivning", lambda q: q.update(text="Telefon?")),
+            "Unexpected question.*CHAT_ANSWER_OPTIONS": on_question(
+                "Utrymme", lambda q: [o["data"].update(field_uuid="other") for o in q["options"]]),
+            "2 different options": on_question("Utrymme", option(external_id="rum-2")),
+            "0 different options": on_question("Typ", lambda q: q.update(
+                options=[{**q["options"][0], "text": "Annat"}])),
+            "not the option in the form": on_question(
+                "Utrymme", lambda q: q["options"][0]["data"].update(external_id="rum-9")),
+            "'Beskrivning' is not what was answered": rewrite("diskbänken", "handfatet"),
+            "'Nyckel' is not what was answered": rewrite("**Nyckel**: Nej", "**Nyckel**: Ja"),
+            "unexpected entry 'Telefon'": on_summary(
+                lambda q: q.update(text=q["text"] + "**Telefon**: 0")),
+            "'lime_files' is not what was answered": rewrite("files.invalid/1", "files.invalid/9"),
+            "only button is not Submit": on_summary(lambda q: q["options"].append({"text": "Edit"})),
+            "Unexpected reply": on_question("Typ", lambda q: q.update(
+                text="", options=[], message_type="CHAT_ANSWER")),
+        }
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as photo:
+            for message, change in cases.items():
+                with self.subTest(message):
+                    server = FakeChat(change=change)
+                    with self.assertRaisesRegex(SystemExit, f"(?s){message}.*Submit was not sent"):
+                        self.chat("--attach", photo.name, "--confirm", server=server)
+                    self.assertNotIn("Submit", server.sent)
+
+    def test_repeated_or_missing_question_stops(self):
+        for order, message in ((("lime-object-uuid", "lime-object-uuid"), "Unexpected question"),
+                               (("lime-object-uuid",), "never asked")):
+            server = FakeChat(order=order)
+            with self.assertRaisesRegex(SystemExit, message):
+                self.chat("--confirm", server=server)
+            self.assertNotIn("Submit", server.sent)
+
+    def test_submit_is_never_an_answer(self):
+        server = FakeChat()
+        with self.assertRaisesRegex(SystemExit, "cannot be answered"):
+            self.chat("--confirm", server=server, argv=("case-chat", " SUBMIT ", "--type", "7"))
+        self.assertEqual(server.sent, [])
+        skip = on_question("lime_files", lambda q: q.update(options=[{"text": "Submit"}]))
+        server = FakeChat(change=skip)
+        with self.assertRaisesRegex(SystemExit, "no answer"):
+            self.chat("--confirm", server=server)
+        self.assertNotIn("Submit", server.sent)
+
+    def test_failed_submit_is_not_retried(self):
+        for submit, error in ((ApiError("Avy returned HTTP 500"), "Do not run this again"),
+                              ([{"messages": []}], "did not close.*Do not run this again")):
+            server = FakeChat(submit=submit)
+            with self.assertRaisesRegex(SystemExit, error):
+                self.chat("--confirm", server=server)
+            self.assertEqual(server.sent.count("Submit"), 1)
+            self.assertEqual(server.sent[-1], "Submit")
+
+    def test_several_form_types_need_an_explicit_one(self):
+        server = FakeChat(form_types=[{"form_type_id": 7, "name": "A"},
+                                      {"form_type_id": 8, "name": "B"}])
+        with self.assertRaisesRegex(SystemExit, "--type: 7 \\(A\\), 8"):
+            self.chat(server=server, argv=("case-chat", "text"))
+
+
+class EventStreamTests(unittest.TestCase):
+    def test_call_reads_events_up_to_eof(self):
+        class Reply(io.BytesIO):
+            headers = email.message.Message()
+
+        Reply.headers["Content-Type"] = "text/event-stream; charset=utf-8"
+        reply = Reply('event: data\ndata: {"messages": []}\n\nevent: data\n'
+                      'data: {"text": "Kök"}\n\nevent: EOF\n\ndata: {"late": 1}\n'.encode())
+        opener = mock.Mock()
+        opener.open.return_value = reply
+        with mock.patch("urllib.request.build_opener", return_value=opener):
+            self.assertEqual(call("POST", "/v1/chatbot/message-v2/x", {}, authenticated=False),
+                             [{"messages": []}, {"text": "Kök"}])
 
 
 if __name__ == "__main__":

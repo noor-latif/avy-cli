@@ -1,6 +1,6 @@
 # Case reporting: API map and capture guide
 
-Status of each item, as of 2026-12-04:
+Status of each item, as of 2026-12-05:
 
 - **live**: observed against a real tenancy (read-only call, or the recorded app)
 - **binary**: route or name found in app 3.0.62 (`libapp.so`), not exercised
@@ -27,8 +27,8 @@ Status of each item, as of 2026-12-04:
 | `GET /v1/tenants/apartments` | live | list, one entry per tenancy |
 | `GET /v1/chatbot/agent/config` | live | assistant instructions and report template |
 | `POST /v1/chatbot/start-conversation` | live | `{entry_point: "dynamic_form_agent", entry_point_id: form_type_id}` returns `conversation_id` and the first question with its options |
-| `POST /v1/chatbot/message-v2/{conversation_id}` | live | `{message: str}`, one per answer; replies are server-sent events |
-| `GET /v1/chatbot/message/{conversation_id}` | live | after filing it returned only a system message; case detail carries `conversation_id` |
+| `POST /v1/chatbot/message-v2/{conversation_id}` | live | `{message: str}`, one per answer; replies are server-sent events ending in `event: EOF` |
+| `GET /v1/chatbot/message/{conversation_id}` | live | open chat: `messages` history with `seq`, answers as `USER_INPUT`; after filing it returned only a system message |
 | `GET /v1/contact-form` | live | legacy v1 forms, empty here |
 
 No cancel, edit or close route for a v2 case appears in the binary, so treat a
@@ -36,21 +36,81 @@ submitted case as irreversible through this client.
 
 ## How the app files a case
 
-For the tested tenancy, "create" opens a chat that asks the form fields in schema
-order. A case filed this way on 2026-12-05 (traffic recorded) used:
+For the tested tenancy, "create" opens a chat. A case filed in the app on
+2026-12-05 (traffic recorded) arrived with the exact text, the chosen options
+and the photo link. `avy case-chat` drives the same chat.
 
-1. `GET /v2/contact-form/type/{id}`, then `start-conversation`.
-2. One `message-v2` call per answer. The message is plain text: the option label
-   for a select field (also yes/no), or the written description.
-3. Photo: `POST /v1/file/upload`, then a `message-v2` call that apparently carries
-   the link (its exact wording is **unverified**; the recording hides values).
-4. The chat shows a summary with a Submit button; tapping it sends
-   `{"message": "Submit"}` and the reply disables the conversation.
+1. `GET /v2/contact-form/type/{id}`, then `start-conversation` with
+   `{"entry_point": "dynamic_form_agent", "entry_point_id": form_type_id}`.
+   The JSON reply holds `conversation_id` and the first question.
+2. One `message-v2` call per answer. The app sends a JSON body labelled
+   `Content-Type: text/plain; charset=utf-8` with `Accept: text/event-stream`.
+   Events are `event: data` plus a `data:` line holding `{messages,
+   conversation_id}`, closed by `event: EOF`. An empty `CHAT_ANSWER` message
+   precedes each question.
+3. Photo: `POST /v1/file/upload`, then the message `[<file_url>]`. Two files
+   went as `[<url>, <url>]`.
+4. The summary, then `Submit`. The app sends `{"message": "Submit"}` and the
+   reply sets `conversation_disabled`.
 
-No `POST /v2/contact-form` was made. The listed case appeared at once, with an AI
-title, the exact text followed by `Attachment 1: <url>`, an empty file answer and
-the chosen options. The app uploaded a resized 768x1024 JPEG. `avy` does not
-drive this chat yet.
+### Questions
+
+| `message_type` | Field | How to tell which field | Answer |
+| --- | --- | --- | --- |
+| `CHAT_ANSWER_OPTIONS` | select | `options[].data.field_uuid`; `data` also has `external_id`, `value` | the option's `text` |
+| `QUESTION` | free text | `text` equals the field label | the text itself |
+| `CHAT_ANSWER_FILE` | file | `text` equals the field label; `required: false`, one option `Skip` | `[<url>, …]` or `Skip` |
+
+One option can be listed twice with identical data.
+
+### Summary
+
+The last question has `confirmation_required: true`, one option `Submit` with
+`data: {styling: "primary", submit_value: "submit"}`, and this `text`:
+
+```
+Here's a summary of your answers. Proceed by clicking the submit button.
+
+**<label>**: <answer>
+
+**<file field label>**: 
+
+![Image](<url>)
+```
+
+Multi-line text is kept as is, two images take one line each, and a skipped
+file question shows `-`. With the recorded app run's field lengths this format
+gives exactly the recorded summary length.
+
+The history route returned the same summary with each image link wrapped in a
+second `![Image](…)`, and reported `conversation_disabled: true` for a chat
+that had not been submitted. Read both from the `message-v2` replies instead.
+
+No `POST /v2/contact-form` was made by the app. The listed case appeared at
+once, with an AI title, the exact text followed by `Attachment 1: <url>`, an
+empty file answer and the chosen options. The app uploaded a resized 768x1024
+JPEG.
+
+## `avy case-chat`
+
+Without a flag it only reads the form and prints the resolved answers.
+`--to-summary` answers the chat up to the summary and stops. `--confirm` does
+the same and then sends the summary's `Submit` once, without retrying. It
+stops before `Submit` on an unknown or repeated question, an option that is not
+offered exactly once, an intended answer that was never asked, or a summary
+that differs from the answers.
+
+Run live with `--to-summary` on 2026-12-05 with one image, two images and no
+file; each summary matched, and the case list was identical before and after.
+
+**Unverified:**
+
+- Sending `Submit` from the CLI, until the next real report.
+- How a filed case shows two files, or a file that is not an image.
+- A large original photo. The CLI uploads the file unchanged, metadata
+  included; the app resizes first.
+- Skipping an optional question other than the file one, and other landlords.
+- That nothing reaches the landlord before `Submit` (assumed).
 
 Vitec-backed calls (case list, form options, start-conversation) can take 30 s
 or more. On 2026-12-04 options and start-conversation returned HTTP 500
@@ -79,7 +139,8 @@ Older cases from the app show attachments as `Attachment 1: <url>` lines inside
 the description, with an empty file answer. Sending the `file_url` in the file
 field alone did not produce such a line. `case-create --attach` now also appends
 those lines to the description, the same format the app's chat produced on
-2026-12-05 (**unverified** for a case filed with `case-create`).
+2026-12-05 (**unverified** for a case filed with `case-create`). Prefer
+`case-chat`.
 
 The case list answered `[]` for this tenancy while the property system was
 failing, so an empty list does not prove there are no cases.
@@ -112,6 +173,8 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
 2. **Switching revokes the old token.** Use `lease-switch`, which saves the new
    one; `raw` refuses the endpoint.
 3. **Cases look irreversible.** File once; after a timeout, check `avy cases`.
+   An open chat is not resumed: a new `case-chat` run starts over and uploads
+   again.
 4. **Uploads are public by link.**
 5. **Check the listed case.** Fault type and text can differ from what was sent,
    and the attachment-line method is unverified.

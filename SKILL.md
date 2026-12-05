@@ -34,7 +34,7 @@ avy form --options
 avy leases
 avy lease-switch apartment            # dry run; --confirm replaces the session
 avy case-options --search "text"      # labels that fit your --set choices
-avy case-create "Description" --set FIELD=LABEL --attach photo.jpg
+avy case-chat "Description" --set FIELD=LABEL --attach photo.jpg
 avy case EXTERNAL_FORM_ID
 avy raw GET /v1/message/list
 ```
@@ -47,25 +47,33 @@ avy raw GET /v1/message/list
 2. `avy cases` and make sure the fault is not already reported.
 3. `avy case-options`, narrowing with `--set FIELD=LABEL` and `--search`, until
    object, space and fault type are chosen from real labels.
-4. Dry run `avy case-create` with the text in the landlord's language, every
-   `--set`, and `--attach` for photos. Show the user the resolved labels, the
+4. Dry run `avy case-chat` with the text in the landlord's language, every
+   `--set`, and `--attach` for photos. Show the user the resolved answers, the
    text, the files and the key answer.
-5. Only after approval add `--confirm`, once. A case cannot be edited or
-   cancelled here. After a timeout, check `avy cases` before retrying.
-6. The create reply can say `status: created` with `form_id` 0 and no external
-   id, and the case may not be listed for a long time. Never resubmit; check
-   `avy cases` later, then `avy case ID` for the text and the attachment.
+5. Only after approval add `--confirm`, once. It answers the app's chat, checks
+   the summary and sends Submit. A case cannot be edited or cancelled here.
+6. If it says Submit was not sent, nothing was filed. If it says Submit was
+   sent, or you cannot tell, never run it again: check `avy cases`.
+7. Check `avy case ID` for the options, the text and the attachment.
 
-Uploaded files are readable by anyone who has their link. `--attach` also adds
-`Attachment N: <link>` lines to the description, as the app's own cases have.
-That is not yet confirmed against a filed case; check step 6, including the
-fault type, which can differ from what was sent.
+`--to-summary` instead of `--confirm` uploads the files, answers the chat and
+stops before Submit. It writes to Avy, so it needs the user's approval too.
+
+Still unverified: Submit sent from the CLI (until the next real report; say so
+and check that case carefully), how a filed case shows two files or a non-image,
+and other landlords.
+
+Uploaded files are readable by anyone who has their link and are sent
+unchanged; strip location metadata from photos first.
+
+File with `case-chat`, not `case-create`: the one case filed through the form
+route arrived with a changed fault type and text and without its photo.
 
 If Avy answers `unable to get AccessToken`, the landlord's property system is
 unreachable from Avy; wait and retry later.
 
-- Preview a case without `--confirm`. Show the user the resolved fields
-  privately and add `--confirm` only after explicit approval.
+- Preview a case with no flag. Show the user the resolved fields privately and
+  add `--confirm` only after explicit approval.
 - Repeat `--set FIELD=VALUE` to choose fields; FIELD is a UUID, source or label.
   Selects accept a label, external ID or option UUID under the chosen parent.
   A select with more than one fitting option must be set; the CLI never guesses.
