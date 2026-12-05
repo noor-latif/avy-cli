@@ -151,8 +151,8 @@ Start every free text with `AVYMAP` so it is recorded verbatim.
    change the space once.
 5. Attach one harmless photo and write `AVYMAP` text.
 6. Press submit. The recorder answers `POST .../contact-form` and the chat's
-   `{"message": "Submit"}` itself with a 503, so the request is recorded and no
-   case is filed. Only the English label `Submit` has been observed, so do not
+   `{"message": "Submit"}` (in any case) itself with a 503, so the request is
+   recorded and no case is filed. Only the English label `Submit` has been observed, so do not
    tap a differently labelled send control without approval to file a real report.
    Use `up --allow-submit` only to file a real report. Confirm that ordinary
    requests are being recorded before pressing submit: without the redirect the

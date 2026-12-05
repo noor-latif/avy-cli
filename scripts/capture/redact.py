@@ -212,7 +212,8 @@ def is_submit(method, host, path, body=b""):
     if "/chatbot/message" not in path:
         return False
     try:
-        return json.loads(body).get("message") == "Submit"
+        # The summary's button reads "Submit" and carries submit_value "submit".
+        return json.loads(body).get("message").strip().casefold() == "submit"
     except (ValueError, AttributeError):
         return False
 
