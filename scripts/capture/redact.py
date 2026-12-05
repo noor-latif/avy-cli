@@ -203,9 +203,18 @@ class Recorder:
         })
 
 
-def is_submit(method, host, path):
-    """True for the request that files a case with the landlord."""
-    return method == "POST" and bool(HOSTS.search(host)) and bool(SUBMIT.search(path))
+def is_submit(method, host, path, body=b""):
+    """True for a request that files a case: the form route or the chat's Submit."""
+    if method != "POST" or not HOSTS.search(host):
+        return False
+    if SUBMIT.search(path):
+        return True
+    if "/chatbot/message" not in path:
+        return False
+    try:
+        return json.loads(body).get("message") == "Submit"
+    except (ValueError, AttributeError):
+        return False
 
 
 class SubmitGuard:
@@ -215,7 +224,7 @@ class SubmitGuard:
         request = flow.request
         if os.environ.get("AVY_ALLOW_SUBMIT") == "1":
             return
-        if is_submit(request.method, request.pretty_host, request.path):
+        if is_submit(request.method, request.pretty_host, request.path, request.content):
             from mitmproxy import http
             flow.response = http.Response.make(
                 503, b'{"status": "blocked by capture"}', {"Content-Type": "application/json"})

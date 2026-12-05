@@ -26,8 +26,9 @@ Status of each item, as of 2026-12-04:
 | `GET /v1/lease-contract` | live | `lease_contract_id`, `object_id`, `property_object_type`, `address`, `agreement_no`, termination fields |
 | `GET /v1/tenants/apartments` | live | list, one entry per tenancy |
 | `GET /v1/chatbot/agent/config` | live | assistant instructions and report template |
-| `POST /v1/chatbot/start-conversation` | live (failed) | `{entry_point: str, entry_point_id: form_type_id}`; success response not yet seen |
-| `/v1/chatbot/message-v2/`, `GET /v1/chatbot/message/{conversation_id}` | binary | streamed replies; case detail carries `conversation_id` and `messaging_enabled` |
+| `POST /v1/chatbot/start-conversation` | live | `{entry_point: "dynamic_form_agent", entry_point_id: form_type_id}` returns `conversation_id` and the first question with its options |
+| `POST /v1/chatbot/message-v2/{conversation_id}` | live | `{message: str}`, one per answer; replies are server-sent events |
+| `GET /v1/chatbot/message/{conversation_id}` | live | after filing it returned only a system message; case detail carries `conversation_id` |
 | `GET /v1/contact-form` | live | legacy v1 forms, empty here |
 
 No cancel, edit or close route for a v2 case appears in the binary, so treat a
@@ -35,11 +36,21 @@ submitted case as irreversible through this client.
 
 ## How the app files a case
 
-For the tested tenancy, "create" opens a chat assistant, not the native form:
-`GET /v2/contact-form/type/{id}` (no options), then
-`POST /v1/chatbot/start-conversation`. The binary has dispatch messages, a
-confirm-details modal and a chat form state. Which request finally files the
-case is **unverified**.
+For the tested tenancy, "create" opens a chat that asks the form fields in schema
+order. A case filed this way on 2026-12-05 (traffic recorded) used:
+
+1. `GET /v2/contact-form/type/{id}`, then `start-conversation`.
+2. One `message-v2` call per answer. The message is plain text: the option label
+   for a select field (also yes/no), or the written description.
+3. Photo: `POST /v1/file/upload`, then a `message-v2` call that apparently carries
+   the link (its exact wording is **unverified**; the recording hides values).
+4. The chat shows a summary with a Submit button; tapping it sends
+   `{"message": "Submit"}` and the reply disables the conversation.
+
+No `POST /v2/contact-form` was made. The listed case appeared at once, with an AI
+title, the exact text followed by `Attachment 1: <url>`, an empty file answer and
+the chosen options. The app uploaded a resized 768x1024 JPEG. `avy` does not
+drive this chat yet.
 
 Vitec-backed calls (case list, form options, start-conversation) can take 30 s
 or more. On 2026-12-04 options and start-conversation returned HTTP 500
@@ -67,7 +78,8 @@ one sent. Who or what changed it is unknown.
 Older cases from the app show attachments as `Attachment 1: <url>` lines inside
 the description, with an empty file answer. Sending the `file_url` in the file
 field alone did not produce such a line. `case-create --attach` now also appends
-those lines to the description (**unverified** against a filed case).
+those lines to the description, the same format the app's chat produced on
+2026-12-05 (**unverified** for a case filed with `case-create`).
 
 The case list answered `[]` for this tenancy while the property system was
 failing, so an empty list does not prove there are no cases.
@@ -124,6 +136,9 @@ Captures go to `~/.avy/captures/` (mode `0600`), outside the repository. The CA
 setup is a one-off: copy `~/.mitmproxy/mitmproxy-ca-cert.pem` to
 `/var/lib/waydroid/overlay/system/etc/security/cacerts/<subject_hash_old>.0`.
 
+`up` opens the Android window on whatever workspace is active. On a shared
+desktop, agree where it may open before running it.
+
 ### What the person does in the app
 
 Start every free text with `AVYMAP` so it is recorded verbatim.
@@ -135,11 +150,10 @@ Start every free text with `AVYMAP` so it is recorded verbatim.
 4. Start a new case and step through object, space and fault type; go back and
    change the space once.
 5. Attach one harmless photo and write `AVYMAP` text.
-6. Press submit. The recorder answers `POST .../contact-form` itself with a
-   503, so the request is recorded and no case is filed; the app shows an error.
-   This block does **not** cover the chat assistant: until its filing request is
-   known, do not tap any confirm or send-case control there without approval to
-   file a real report.
+6. Press submit. The recorder answers `POST .../contact-form` and the chat's
+   `{"message": "Submit"}` itself with a 503, so the request is recorded and no
+   case is filed. Only the English label `Submit` has been observed, so do not
+   tap a differently labelled send control without approval to file a real report.
    Use `up --allow-submit` only to file a real report. Confirm that ordinary
    requests are being recorded before pressing submit: without the redirect the
    app talks to Avy directly.

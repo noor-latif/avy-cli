@@ -58,6 +58,12 @@ class RedactTest(unittest.TestCase):
                              ("POST", "/api/v1/auth/switch-lease-contract")):
             self.assertFalse(redact.is_submit(method, "api.avy.se", path))
 
+    def test_the_chat_submit_message_is_blocked_too(self):
+        path = "/api/v1/chatbot/message-v2/abc"
+        self.assertTrue(redact.is_submit("POST", "api.avy.se", path, b'{"message": "Submit"}'))
+        for body in (b'{"message": "Nej"}', b"not json", b"[]", b""):
+            self.assertFalse(redact.is_submit("POST", "api.avy.se", path, body))
+
     def test_streamed_replies_keep_structure(self):
         body = (b'event: message\ndata: {"message_type": "DISPATCH", "text": "Synthetic reply"}\n\n'
                 b'data: {"message_type": "CHAT_ANSWER", "n": 1}\n')
