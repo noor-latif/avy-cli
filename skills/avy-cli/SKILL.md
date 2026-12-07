@@ -59,9 +59,10 @@ avy raw GET /v1/message/list
 `--to-summary` instead of `--confirm` uploads the files, answers the chat and
 stops before Submit. It writes to Avy, so it needs the user's approval too.
 
-Still unverified: Submit sent from the CLI (until the next real report; say so
-and check that case carefully), how a filed case shows two files or a non-image,
-and other landlords.
+Submit from the CLI was verified on 2026-12-07 with three real cases
+(Swedish chat: "Hoppa över" skips a file, the button reads "Skicka").
+Still unverified: how a filed case shows two files or a non-image, and other
+landlords.
 
 Uploaded files are readable by anyone who has their link. `case-chat`,
 `case-create` and `upload` strip metadata, including location, from JPEG and PNG

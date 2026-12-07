@@ -29,6 +29,7 @@ CHAT_START = "/v1/chatbot/start-conversation"
 CHAT_MESSAGE = "/v1/chatbot/message-v2/"
 # The chat files the case when it receives this answer to its summary.
 SUBMIT_WORD = "submit"
+SUBMIT_LABELS = {SUBMIT_WORD, "skicka"}  # the button text follows the app's language
 SUMMARY_FIELD = re.compile(r"^\*\*(.+?)\*\*:", re.M)
 
 KEY_HINTS = re.compile(r"(key|nyckel|access|tilltr[aä]de|(?:\b|_)other\b)", re.I)
@@ -452,7 +453,7 @@ def chat_plan(schema, description, key_answer, overrides, attachments):
 
 
 def _is_submit(message):
-    return message.strip().casefold() == SUBMIT_WORD
+    return message.strip().casefold() in SUBMIT_LABELS
 
 
 def _post_message(conversation_id, message):
@@ -485,6 +486,9 @@ def _question(events):
     return asked[0]
 
 
+SKIP_LABELS = {"skip", "hoppa över"}  # Avy shows the skip choice in the app's language
+
+
 def _option_data(option):
     return option.get("data") or {}
 
@@ -511,7 +515,7 @@ def _reply_to(field, question):
     options = question.get("options") or []
     if answer is None:
         skips = [o.get("text") for o in options if not _option_data(o).get("field_uuid")
-                 and str(o.get("text")).casefold() == "skip"]
+                 and str(o.get("text")).strip().casefold() in SKIP_LABELS]
         if question.get("required") is False and len(skips) == 1:
             return skips[0], None
         raise SystemExit(f"The chat asks {label!r} and there is no answer; use --set or --attach")
@@ -566,7 +570,7 @@ def _check_summary(question, plan, asked):
         differs(f"unexpected entry {sections[0][0]!r}")
     if len(options) != 1 or not _is_submit(str(options[0].get("text"))) \
             or str(_option_data(options[0]).get("submit_value")).casefold() != SUBMIT_WORD:
-        differs("its only button is not Submit")
+        differs("its only button is not Submit: " + json.dumps(options, ensure_ascii=False))
     return options[0]["text"]
 
 
