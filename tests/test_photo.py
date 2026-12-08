@@ -1,8 +1,13 @@
+import os
+import shutil
 import struct
+import subprocess
+import tempfile
 import unittest
 import zlib
+from unittest import mock
 
-from avy_photo import PNG_SIGNATURE, MetadataError, strip_metadata
+from avy_photo import PNG_SIGNATURE, MetadataError, heif_to_jpeg, is_heif, strip_metadata
 
 SECRET = b"synthetic-location"
 
@@ -95,6 +100,49 @@ class OtherFileTests(unittest.TestCase):
     def test_documents_are_not_pictures(self):
         self.assertIsNone(strip_metadata(b"%PDF-1.7 synthetic"))
         self.assertIsNone(strip_metadata(b""))
+
+
+def ftyp(major, *compatible):
+    body = major + b"\x00\x00\x00\x00" + b"".join(compatible)
+    return struct.pack(">I", len(body) + 8) + b"ftyp" + body
+
+
+class HeifTests(unittest.TestCase):
+    def test_heif_brands_are_recognised_and_avif_and_video_are_not(self):
+        self.assertTrue(is_heif(ftyp(b"heic", b"mif1", b"heic") + SECRET))
+        self.assertTrue(is_heif(ftyp(b"mif1", b"heic") + SECRET))
+        for head in (ftyp(b"avif", b"mif1"), ftyp(b"mif1", b"avif"), ftyp(b"isom", b"mp42"),
+                     ftyp(b"qt  "), b"\xff\xd8\xff", b""):
+            with self.subTest(head=head):
+                self.assertFalse(is_heif(head + SECRET))
+
+    def test_without_a_converter_heic_is_refused(self):
+        with mock.patch("avy_photo.shutil.which", return_value=None), \
+                self.assertRaisesRegex(MetadataError, "heif-convert"):
+            heif_to_jpeg(ftyp(b"heic") + SECRET)
+
+    def test_a_damaged_heic_is_refused(self):
+        if not (shutil.which("heif-convert") or shutil.which("magick")):
+            self.skipTest("no HEIC converter installed")
+        with self.assertRaisesRegex(MetadataError, "could not convert"):
+            heif_to_jpeg(ftyp(b"heic") + SECRET)
+
+    @unittest.skipUnless(shutil.which("magick") and shutil.which("heif-convert"),
+                         "needs ImageMagick with HEIC and heif-convert")
+    def test_real_heic_becomes_a_clean_jpeg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, heic = os.path.join(tmp, "in.jpg"), os.path.join(tmp, "in.heic")
+            subprocess.run(["magick", "-size", "32x24", "gradient:red-blue", "-set", "comment",
+                            SECRET.decode(), source], check=True)
+            subprocess.run(["magick", source, heic], check=True)
+            with open(heic, "rb") as f:
+                content = f.read()
+        self.assertTrue(is_heif(content))
+        converted = heif_to_jpeg(content)
+        self.assertTrue(converted.startswith(b"\xff\xd8"))
+        clean = strip_metadata(converted)
+        self.assertNotIn(SECRET, clean)
+        self.assertNotIn(b"Exif\x00\x00", clean)
 
 
 if __name__ == "__main__":

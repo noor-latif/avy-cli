@@ -106,8 +106,11 @@ file; each summary matched, and the case list was identical before and after.
 Before upload (`case-chat`, `case-create` and `upload`), `avy_photo.py` strips
 metadata from JPEG and PNG files without re-encoding: only what draws the picture is kept (including the ICC colour
 profile), the EXIF rotation is written back alone, and anything after the image
-end, such as a second picture or a motion-photo video, is cut. Other picture
-and video formats and damaged images are refused before any request. A live
+end, such as a second picture or a motion-photo video, is cut. HEIF/HEIC
+pictures (major brand `heic`, `heix`, `mif1` and kin, not `avif`) are first
+converted to JPEG by `heif-convert` or `magick` in a temporary folder, uploaded
+under a `.jpg` name. Other picture and video formats and damaged images are
+refused before any request. A live
 `--to-summary` run with a generated image carrying a synthetic GPS position
 served back a file without it, with identical pixels. The app also resizes to
 768x1024; the CLI does not.

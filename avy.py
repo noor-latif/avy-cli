@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from avy_photo import MetadataError, strip_metadata
+from avy_photo import MetadataError, heif_to_jpeg, is_heif, strip_metadata
 
 API_BASE = os.environ.get("AVY_API_BASE", "https://api.avy.se/api").rstrip("/")
 TOKEN_FILE = Path(os.environ.get("AVY_TOKEN_FILE", "~/.avy/token.json")).expanduser()
@@ -282,6 +282,8 @@ def upload_file(path, content):
     ``content`` comes from prepare_attachments; ``path`` only names the file.
     """
     name = re.sub(r'[\r\n"\\]', "_", Path(path).name)
+    if content.startswith(b"\xff\xd8") and Path(name).suffix.lower() not in (".jpg", ".jpeg"):
+        name = Path(name).stem + ".jpg"  # a converted HEIC photo
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
     boundary = "avy" + secrets.token_hex(16)
     head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -307,6 +309,9 @@ def prepare_attachments(paths):
     for path in paths:
         content = Path(path).read_bytes()
         try:
+            if is_heif(content):
+                content = heif_to_jpeg(content)
+                print(f"{Path(path).name}: HEIC converted to JPEG", file=sys.stderr)
             clean = strip_metadata(content)
         except MetadataError as exc:
             raise SystemExit(f"Cannot attach {path}: {exc}") from None

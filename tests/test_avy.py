@@ -254,8 +254,8 @@ class CliTests(unittest.TestCase):
                     self.assertIn("metadata removed", err)
 
     def test_upload_and_case_create_refuse_uncleanable_photos(self):
-        with tempfile.NamedTemporaryFile(suffix=".heic") as photo:
-            photo.write(b"\x00\x00\x00\x18ftypheic" + SECRET)
+        with tempfile.NamedTemporaryFile(suffix=".avif") as photo:
+            photo.write(b"\x00\x00\x00\x18ftypavif" + SECRET)
             photo.flush()
             for argv in (("upload", photo.name), (*self.CASE_ARGS, "--attach", photo.name)):
                 for extra in ((), ("--confirm",)):
@@ -453,14 +453,26 @@ class CaseChatTests(unittest.TestCase):
         self.assertNotIn(SECRET, server.bodies[0])
 
     def test_uncleanable_photo_stops_before_any_request(self):
-        with tempfile.NamedTemporaryFile(suffix=".heic") as photo:
-            photo.write(b"\x00\x00\x00\x18ftypheic" + SECRET)
+        with tempfile.NamedTemporaryFile(suffix=".avif") as photo:
+            photo.write(b"\x00\x00\x00\x18ftypavif" + SECRET)
             photo.flush()
             for extra in ((), ("--to-summary",), ("--confirm",)):
                 server = FakeChat()
                 with self.assertRaisesRegex(SystemExit, "convert it to JPEG"):
                     self.chat("--attach", photo.name, *extra, server=server)
                 self.assertEqual(server.calls, [])
+
+    def test_heic_photo_is_converted_and_uploaded_as_clean_jpeg(self):
+        with tempfile.NamedTemporaryFile(suffix=".HEIC") as photo:
+            photo.write(b"\x00\x00\x00\x14ftypheic\x00\x00\x00\x00mif1" + SECRET)
+            photo.flush()
+            with mock.patch("avy.heif_to_jpeg", return_value=jpeg(exif("<", 6))) as convert:
+                _, server = self.chat("--attach", photo.name, "--to-summary")
+        convert.assert_called_once()
+        self.assertTrue(server.bodies[0].count(b"\xff\xd8"))
+        self.assertNotIn(SECRET, server.bodies[0])
+        self.assertIn(b'.jpg"', server.bodies[0])
+        self.assertIn(b"Content-Type: image/jpeg", server.bodies[0])
 
     def test_without_attachment_the_file_question_is_skipped(self):
         _, server = self.chat("--confirm")

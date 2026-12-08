@@ -66,8 +66,9 @@ landlords.
 
 Uploaded files are readable by anyone who has their link. `case-chat`,
 `case-create` and `upload` strip metadata, including location, from JPEG and PNG
-photos and keep the rotation; they refuse HEIC, WebP, GIF, TIFF and video, so
-convert photos to JPEG. Other files, such as PDF, keep their metadata. What is
+photos and keep the rotation. HEIC photos (iPhone) are first converted to JPEG
+with `heif-convert` or ImageMagick, whichever is installed, then cleaned the same
+way. WebP, GIF, TIFF, AVIF and video are refused; convert them to JPEG. Other files, such as PDF, keep their metadata. What is
 visible in the picture is not touched.
 
 File with `case-chat`, not `case-create`: the one case filed through the form

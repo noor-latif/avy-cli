@@ -140,8 +140,9 @@ but are unverified.
   `case-create` also appends the links to the description.
 - `case-chat`, `case-create` and `upload` remove metadata (location, camera,
   comments, thumbnails) from JPEG and PNG files before upload without
-  re-encoding the picture, and keep the rotation. HEIC, WebP, GIF, TIFF and
-  video are refused; convert photos to JPEG. Other files, such as PDF, are sent
+  re-encoding the picture, and keep the rotation. HEIC photos are converted to
+  JPEG first with `heif-convert` (libheif) or ImageMagick, if one is installed.
+  WebP, GIF, TIFF, AVIF and video are refused; convert them to JPEG. Other files, such as PDF, are sent
   unchanged.
 - `lease-switch` revokes the current token and stores the new one.
 
