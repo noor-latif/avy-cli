@@ -21,6 +21,9 @@ devcontainer installs the package and dependencies automatically.
 1. **No secrets, no personal data.** Never commit a token, real API response,
    personnummer, address, phone number, log file or HAR. Use synthetic
    fixtures. `scripts/check-secrets.sh` greps tracked files for common patterns.
+   `make hooks` adds a pre-push check against your own list of private words
+   (names, addresses, case and object numbers), kept outside the repo in
+   `~/.config/avy-cli/private-words.txt`, one word per line.
 2. **No new network destinations.** All HTTP must go to the configured
    `AVY_API_BASE`. No telemetry, no analytics, no third-party CDNs in runtime
    code.

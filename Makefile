@@ -1,4 +1,4 @@
-.PHONY: setup test check lint clean login
+.PHONY: setup test check lint clean login hooks
 
 setup:
 	python3 -m venv .venv
@@ -13,6 +13,10 @@ check: test
 
 lint:
 	python3 -m compileall -q avy.py avy-login.py avy_login.py avy_photo.py tests
+
+hooks:
+	git config core.hooksPath scripts/hooks
+	@echo "pre-push now checks new lines against your private word list"
 
 login:
 	.venv/bin/avy-login

@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Block a push whose new lines or commit messages contain a private word.
+
+The words live outside the repo, one case-insensitive fixed string per line,
+in $AVY_PRIVATE_WORDS or ~/.config/avy-cli/private-words.txt; blank lines and
+# comments are ignored. Install with `make hooks`.
+"""
+import os
+import subprocess
+import sys
+
+ZERO = "0" * 40
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True,
+                          errors="replace").stdout
+
+
+def words():
+    path = os.path.expanduser(os.environ.get("AVY_PRIVATE_WORDS")
+                              or "~/.config/avy-cli/private-words.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = [line.strip() for line in f]
+    except FileNotFoundError:
+        print(f"pre-push: no private word list at {path}; nothing checked", file=sys.stderr)
+        return []
+    return [w for w in lines if w and not w.startswith("#")]
+
+
+def ranges(remote, stdin):
+    for line in stdin:
+        parts = line.split()
+        if len(parts) != 4 or parts[1].strip("0") == "":
+            continue  # malformed, or a branch deletion
+        local, remote_sha = parts[1], parts[3]
+        if remote_sha.strip("0") == "":
+            yield [local, "--not", f"--remotes={remote}"]
+        else:
+            yield [f"{remote_sha}..{local}"]
+
+
+def hits(revs, private):
+    lowered = [(w, w.casefold()) for w in private]
+    found, where = [], "?"
+    patch = git("log", "-p", "--no-color", "--no-ext-diff", "-U0", "--format=%x00%H%n%B", *revs)
+    for line in patch.splitlines():
+        if line.startswith("\0"):
+            where = "commit message " + line[1:9]
+            continue
+        if line.startswith("+++ "):
+            where = line[6:] if line.startswith("+++ b/") else line[4:]
+            continue
+        if line.startswith("diff --git"):
+            where = "?"
+            continue
+        if where.startswith("commit message") or line.startswith("+"):
+            text = line.casefold()
+            found += [(where, w) for w, low in lowered if low in text]
+    return sorted(set(found))
+
+
+def main():
+    remote = sys.argv[1] if len(sys.argv) > 1 else "origin"
+    private = words()
+    if not private:
+        return 0
+    found = []
+    for revs in ranges(remote, sys.stdin):
+        found += hits(revs, private)
+    if not found:
+        return 0
+    print("pre-push: private words in what is being pushed; push blocked:", file=sys.stderr)
+    for where, word in sorted(set(found)):
+        print(f"  {where}: {word}", file=sys.stderr)
+    print("Remove them (amend or rebase), or push with --no-verify if this is a false alarm.",
+          file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
