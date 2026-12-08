@@ -323,8 +323,10 @@ class FakeChat:
     ORDER = ("lime-object-uuid", "lime-room-uuid", "lime-type-uuid",
              "lime-desc-uuid", "lime-key-uuid", "lime-files-uuid")
 
-    def __init__(self, order=ORDER, change=None, submit=None, form_types=None):
+    def __init__(self, order=ORDER, change=None, submit=None, form_types=None,
+                 skip="Skip", button="Submit"):
         self.fields = {f["uuid"]: f for f in LIME_SCHEMA["fields"]}
+        self.skip, self.button = skip, button
         self.order, self.change, self.submit = order, change, submit
         self.form_types = form_types
         self.calls, self.sent, self.answers, self.uploads = [], [], [], 0
@@ -368,7 +370,7 @@ class FakeChat:
                     for o in field["options"]]
             elif field["type"] == "file":
                 question["message_type"] = "CHAT_ANSWER_FILE"
-                question["options"] = [{"text": "Skip"}]
+                question["options"] = [{"text": self.skip, "option_type": "CHOICE"}]
             else:
                 question["message_type"] = "QUESTION"
         question = copy.deepcopy(question)
@@ -383,13 +385,13 @@ class FakeChat:
             label = field.get("label") or field["source"]
             if field["type"] != "file":
                 text += f"**{label}**: {answer}\n\n"
-            elif answer == "Skip":
+            elif answer == self.skip:
                 text += f"**{label}**: -\n\n"
             else:
                 images = "".join(f"![Image](<{link}>)\n" for link in answer[1:-1].split(", "))
                 text += f"**{label}**: \n\n{images}\n"
         return {"text": text, "message_type": "CHAT_ANSWER_OPTIONS", "confirmation_required": True,
-                "options": [{"text": "Submit", "data": {"submit_value": "submit"}}]}
+                "options": [{"text": self.button, "data": {"submit_value": "submit"}}]}
 
 
 def on_summary(edit):
@@ -464,6 +466,28 @@ class CaseChatTests(unittest.TestCase):
         _, server = self.chat("--confirm")
         self.assertEqual(server.sent[-2:], ["Skip", "Submit"])
         self.assertEqual(server.uploads, 0)
+
+    def test_skip_and_submit_are_found_by_structure_in_any_language(self):
+        for skip, button in (("Hoppa över", "Skicka"), ("Ohita", "Lähetä")):
+            with self.subTest(button):
+                out, server = self.chat("--confirm", server=FakeChat(skip=skip, button=button))
+                self.assertEqual(server.sent[-2:], [skip, button])
+                self.assertEqual(server.sent.count(button), 1)
+                self.assertTrue(json.loads(out)["submitted"])
+
+    def test_unclear_skip_or_button_stops_before_submit(self):
+        two_skips = on_question("lime_files", lambda q: q["options"].append({"text": "Senare"}))
+        required = on_question("lime_files", lambda q: q.update(required=True))
+        no_value = on_summary(lambda q: q["options"][0].pop("data"))
+        blank = on_summary(lambda q: q["options"][0].update(text=" "))
+        for change, message in ((two_skips, "no answer"), (required, "no answer"),
+                                (no_value, "only button is not Submit"),
+                                (blank, "only button is not Submit")):
+            with self.subTest(message):
+                server = FakeChat(change=change, skip="Hoppa över", button="Skicka")
+                with self.assertRaisesRegex(SystemExit, f"(?s){message}.*Submit was not sent"):
+                    self.chat("--confirm", server=server)
+                self.assertNotIn("Skicka", server.sent)
 
     def test_only_confirm_ever_sends_submit(self):
         for extra in ((), ("--to-summary",)):
