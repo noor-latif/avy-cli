@@ -138,12 +138,18 @@ but are unverified.
 - `--attach PATH` uploads only with `--to-summary` or `--confirm`, after the
   whole form resolves. Anyone with an uploaded file's link can read it.
   `case-create` also appends the links to the description.
-- `case-chat`, `case-create` and `upload` remove metadata (location, camera,
-  comments, thumbnails) from JPEG and PNG files before upload without
-  re-encoding the picture, and keep the rotation. HEIC photos are converted to
-  JPEG first with `heif-convert` (libheif) or ImageMagick, if one is installed.
-  WebP, GIF, TIFF, AVIF and video are refused; convert them to JPEG. Other files, such as PDF, are sent
-  unchanged.
+- `case-chat`, `case-create` and `upload` clean and shrink attachments before
+  upload, and print the size before and after:
+  - JPEG and PNG lose their metadata (location, camera, comments, thumbnails)
+    and keep their rotation. With ImageMagick installed, photos are also scaled
+    to at most 1600 px on the longest side. HEIC photos are converted to JPEG
+    first (`heif-convert` or ImageMagick).
+  - Video (MP4, MOV, MKV, WebM, AVI, 3GP) is re-encoded with `ffmpeg` to H.264
+    MP4, at most 1280 px and 30 fps, with HDR tone-mapped and metadata removed.
+    Without `ffmpeg` video is refused. A dry run converts too, so it takes as
+    long.
+  - WebP, GIF, TIFF and AVIF are refused; convert them to JPEG. Other files,
+    such as PDF, are sent unchanged.
 - `lease-switch` revokes the current token and stores the new one.
 
 ### Raw calls

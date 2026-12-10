@@ -7,7 +7,8 @@ import unittest
 import zlib
 from unittest import mock
 
-from avy_photo import PNG_SIGNATURE, MetadataError, heif_to_jpeg, is_heif, strip_metadata
+from avy_media import (PNG_SIGNATURE, MetadataError, compress_video, heif_to_jpeg, is_heif,
+                       is_video, prepare_media, strip_metadata)
 
 SECRET = b"synthetic-location"
 
@@ -117,7 +118,7 @@ class HeifTests(unittest.TestCase):
                 self.assertFalse(is_heif(head + SECRET))
 
     def test_without_a_converter_heic_is_refused(self):
-        with mock.patch("avy_photo.shutil.which", return_value=None), \
+        with mock.patch("avy_media.shutil.which", return_value=None), \
                 self.assertRaisesRegex(MetadataError, "heif-convert"):
             heif_to_jpeg(ftyp(b"heic") + SECRET)
 
@@ -143,6 +144,102 @@ class HeifTests(unittest.TestCase):
         clean = strip_metadata(converted)
         self.assertNotIn(SECRET, clean)
         self.assertNotIn(b"Exif\x00\x00", clean)
+
+
+def run(*command):
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def video_info(content, entries):
+    with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+        f.write(content)
+        f.flush()
+        return run("ffprobe", "-v", "error", "-show_entries", entries, "-of", "default=nw=1", f.name)
+
+
+@unittest.skipUnless(shutil.which("magick"), "needs ImageMagick")
+class PhotoCompressionTests(unittest.TestCase):
+    def photo(self, *options):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "in.jpg")
+            run("magick", "-size", "2400x1800", "plasma:red-blue", "-set", "comment",
+                SECRET.decode(), *options, "-quality", "95", path)
+            with open(path, "rb") as f:
+                return f.read()
+
+    def test_large_photos_are_downscaled_upright_and_clean(self):
+        source = self.photo()
+        sideways = source[:2] + exif(">", 6) + source[2:]
+        result, note = prepare_media(sideways)
+        self.assertIn("compressed", note)
+        self.assertLess(len(result), len(source) / 2)
+        self.assertNotIn(SECRET, result)
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as f:
+            f.write(result)
+            f.flush()
+            self.assertEqual(run("magick", "identify", "-format", "%wx%h", f.name), "1200x1600")
+
+    def test_without_imagemagick_the_photo_is_still_cleaned(self):
+        source = self.photo()
+        with mock.patch("avy_media.shutil.which", return_value=None):
+            result, note = prepare_media(source)
+        self.assertEqual(result, strip_metadata(source))
+        self.assertIn("install ImageMagick", note)
+
+
+class VideoTests(unittest.TestCase):
+    def test_videos_are_recognised_and_pictures_are_not(self):
+        for head in (ftyp(b"isom", b"mp42"), ftyp(b"qt  "), ftyp(b"3gp5"),
+                     b"\x00\x00\x00\x08wide", b"\x1a\x45\xdf\xa3", b"RIFF\x00\x00\x00\x00AVI "):
+            with self.subTest(head=head):
+                self.assertTrue(is_video(head + SECRET))
+        for head in (ftyp(b"heic"), ftyp(b"avif", b"mif1"), b"\xff\xd8\xff", b"%PDF-1.7", b""):
+            with self.subTest(head=head):
+                self.assertFalse(is_video(head + SECRET))
+
+    def test_without_ffmpeg_video_is_refused(self):
+        with mock.patch("avy_media.shutil.which", return_value=None), \
+                self.assertRaisesRegex(MetadataError, "ffmpeg"):
+            prepare_media(ftyp(b"isom") + SECRET)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+    def test_a_damaged_video_is_refused(self):
+        with self.assertRaisesRegex(MetadataError, "could not convert"):
+            compress_video(ftyp(b"isom") + SECRET)
+
+    def clip(self, *options):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "in.mov")
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60:duration=1",
+                "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-c:a", "aac",
+                "-metadata", "location=+00.5000+000.5000/", "-metadata", "title=" + SECRET.decode(),
+                "-metadata:s:v:0", "handler_name=" + SECRET.decode(), *options, path)
+            with open(path, "rb") as f:
+                return f.read()
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+    def test_real_video_is_shrunk_and_cleaned(self):
+        source = self.clip()
+        self.assertIn(SECRET, source)
+        result, _ = prepare_media(source)
+        self.assertLess(len(result), len(source))
+        self.assertNotIn(SECRET, result)
+        self.assertNotIn(b"+00.5000", result)
+        self.assertEqual(video_info(result, "stream=width,height,codec_name"),
+                         "codec_name=h264\nwidth=1280\nheight=720\ncodec_name=aac\n")
+        self.assertEqual(video_info(result, "stream=r_frame_rate").split()[0], "r_frame_rate=30/1")
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe")
+                         and "zscale" in run("ffmpeg", "-hide_banner", "-filters"),
+                         "needs ffmpeg with zscale")
+    def test_hdr_video_is_tone_mapped(self):
+        source = self.clip("-vf", "setparams=color_primaries=bt2020:color_trc=arib-std-b67:"
+                                  "colorspace=bt2020nc")
+        self.assertEqual(video_info(source, "stream=color_transfer").split()[0],
+                         "color_transfer=arib-std-b67")
+        result = compress_video(source)
+        self.assertEqual(video_info(result, "stream=color_transfer").split()[0],
+                         "color_transfer=bt709")
 
 
 if __name__ == "__main__":

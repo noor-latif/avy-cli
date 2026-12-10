@@ -61,15 +61,18 @@ stops before Submit. It writes to Avy, so it needs the user's approval too.
 
 Submit from the CLI was verified on 2026-12-07 with three real cases
 (Swedish chat: "Hoppa över" skips a file, the button reads "Skicka").
-Still unverified: how a filed case shows two files or a non-image, and other
-landlords.
+Still unverified: how a filed case shows two files, a video or another
+non-image, and other landlords.
 
 Uploaded files are readable by anyone who has their link. `case-chat`,
-`case-create` and `upload` strip metadata, including location, from JPEG and PNG
-photos and keep the rotation. HEIC photos (iPhone) are first converted to JPEG
-with `heif-convert` or ImageMagick, whichever is installed, then cleaned the same
-way. WebP, GIF, TIFF, AVIF and video are refused; convert them to JPEG. Other files, such as PDF, keep their metadata. What is
-visible in the picture is not touched.
+`case-create` and `upload` strip metadata, including location, from photos and
+videos and shrink them: JPEG and PNG to at most 1600 px (needs ImageMagick),
+video to H.264 MP4 at most 1280 px and 30 fps (needs `ffmpeg`, else refused).
+HEIC photos (iPhone) are converted to JPEG first. Attach videos as they are; no
+need to convert or compress them yourself, and allow about a minute of
+processing per half minute of iPhone video, dry run included. WebP, GIF, TIFF
+and AVIF are refused; convert them to JPEG. Other files, such as PDF, keep their
+metadata. What is visible or audible in the file is not touched.
 
 File with `case-chat`, not `case-create`: the one case filed through the form
 route arrived with a changed fault type and text and without its photo.

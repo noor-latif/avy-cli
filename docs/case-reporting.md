@@ -103,25 +103,42 @@ that differs from the answers.
 Run live with `--to-summary` on 2026-12-05 with one image, two images and no
 file; each summary matched, and the case list was identical before and after.
 
-Before upload (`case-chat`, `case-create` and `upload`), `avy_photo.py` strips
-metadata from JPEG and PNG files without re-encoding: only what draws the picture is kept (including the ICC colour
-profile), the EXIF rotation is written back alone, and anything after the image
-end, such as a second picture or a motion-photo video, is cut. HEIF/HEIC
-pictures (major brand `heic`, `heix`, `mif1` and kin, not `avif`) are first
-converted to JPEG by `heif-convert` or `magick` in a temporary folder, uploaded
-under a `.jpg` name. Other picture and video formats and damaged images are
-refused before any request. A live
-`--to-summary` run with a generated image carrying a synthetic GPS position
-served back a file without it, with identical pixels. The app also resizes to
-768x1024; the CLI does not.
+Before upload (`case-chat`, `case-create` and `upload`), `avy_media.py` cleans
+and shrinks attachments. It runs before any request, so a file that cannot be
+cleaned stops the whole command.
+
+- **JPEG, PNG:** only what draws the picture is kept (including the ICC colour
+  profile), the EXIF rotation is written back alone, and anything after the
+  image end, such as a second picture or a motion-photo video, is cut. With
+  ImageMagick, the cleaned photo is scaled to at most 1600 px and saved at
+  quality 82; the smaller of the two is sent. The app sends 768x1024.
+- **HEIF/HEIC** (major brand `heic`, `heix`, `mif1` and kin, not `avif`):
+  converted to JPEG by `heif-convert` or `magick`, then as above.
+- **Video:** `ffmpeg` re-encodes the first picture and sound track to H.264/AAC
+  MP4 (longest side 1280, at most 30 fps, CRF 28). Metadata, chapters and data
+  tracks are dropped, rotation is applied to the picture, and HLG or PQ video is
+  tone-mapped when `ffmpeg` has `zscale`.
+- Other picture formats and damaged files are refused.
+
+Run live with `--to-summary`:
+
+- 2026-12-05, a generated image carrying a synthetic GPS position: Avy served it
+  back without it.
+- 2026-12-10, a 30 s generated clip shaped like an iPhone video (rotated HEVC,
+  HLG, 60 fps, synthetic position; 31.8 MB) with a 12 MP photo: the chat took
+  both. The clip went up as 2.7 MB, was served as `video/mp4`, 720x1280, without
+  the position, and the summary lists it as `![Image](<url>.mp4)`.
 
 **Unverified:**
 
-- Sending `Submit` from the CLI, until the next real report.
-- How a filed case shows two files, or a file that is not an image.
-- A large original photo: the CLI strips metadata but does not resize.
+- How a filed case shows two files, a video, or another file that is not an
+  image. Nobody has opened a filed video in the app or at the landlord.
+- A real phone video; only generated clips have been converted.
+- The upload size limit. A very long video may be refused by Avy.
 - Skipping an optional question other than the file one, and other landlords.
 - That nothing reaches the landlord before `Submit` (assumed).
+
+Submit from the CLI was verified on 2026-12-07 with three real cases.
 
 Vitec-backed calls (case list, form options, start-conversation) can take 30 s
 or more. On 2026-12-04 options and start-conversation returned HTTP 500
@@ -186,7 +203,7 @@ Case detail returns `fields_with_answers[]` (`uuid`, `name`, `label`, `type`,
 3. **Cases look irreversible.** File once; after a timeout, check `avy cases`.
    An open chat is not resumed: a new `case-chat` run starts over and uploads
    again.
-4. **Uploads are public by link.** The CLI strips JPEG and PNG metadata;
+4. **Uploads are public by link.** The CLI strips photo and video metadata;
    `raw` cannot upload files, and other file types keep theirs.
 5. **Check the listed case.** Fault type and text can differ from what was sent,
    and the attachment-line method is unverified.

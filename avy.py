@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from avy_photo import MetadataError, heif_to_jpeg, is_heif, strip_metadata
+from avy_media import MetadataError, prepare_media
 
 API_BASE = os.environ.get("AVY_API_BASE", "https://api.avy.se/api").rstrip("/")
 TOKEN_FILE = Path(os.environ.get("AVY_TOKEN_FILE", "~/.avy/token.json")).expanduser()
@@ -282,8 +282,11 @@ def upload_file(path, content):
     ``content`` comes from prepare_attachments; ``path`` only names the file.
     """
     name = re.sub(r'[\r\n"\\]', "_", Path(path).name)
-    if content.startswith(b"\xff\xd8") and Path(name).suffix.lower() not in (".jpg", ".jpeg"):
+    suffix = Path(name).suffix.lower()
+    if content.startswith(b"\xff\xd8") and suffix not in (".jpg", ".jpeg"):
         name = Path(name).stem + ".jpg"  # a converted HEIC photo
+    elif content[4:8] == b"ftyp" and suffix != ".mp4":
+        name = Path(name).stem + ".mp4"  # a re-encoded video
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
     boundary = "avy" + secrets.token_hex(16)
     head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -298,7 +301,7 @@ def upload_file(path, content):
 
 
 def prepare_attachments(paths):
-    """Read each attachment and strip photo metadata; return {path: bytes to upload}.
+    """Clean and compress each attachment; return {path: bytes to upload}.
 
     Run this before any request, so a file that cannot be cleaned stops the whole command.
     """
@@ -309,17 +312,16 @@ def prepare_attachments(paths):
     for path in paths:
         content = Path(path).read_bytes()
         try:
-            if is_heif(content):
-                content = heif_to_jpeg(content)
-                print(f"{Path(path).name}: HEIC converted to JPEG", file=sys.stderr)
-            clean = strip_metadata(content)
+            files[path], note = prepare_media(content)
         except MetadataError as exc:
             raise SystemExit(f"Cannot attach {path}: {exc}") from None
-        files[path] = content if clean is None else clean
-        note = ("not a JPEG or PNG, so it is uploaded unchanged, metadata included"
-                if clean is None else "photo metadata removed before upload")
-        print(f"{Path(path).name}: {note}", file=sys.stderr)
+        print(f"{Path(path).name}: {note} ({_size(content)} -> {_size(files[path])})",
+              file=sys.stderr)
     return files
+
+
+def _size(content):
+    return f"{len(content) / 1e6:.1f} MB" if len(content) >= 1e6 else f"{len(content) / 1e3:.0f} kB"
 
 
 def switch_lease(selector, confirm):

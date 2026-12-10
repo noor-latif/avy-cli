@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from avy import ApiError, build_fields, call, main
-from test_photo import SECRET, exif, jpeg
+from test_media import SECRET, exif, jpeg
 
 # A different landlord / integration family (Lime) with the same shape as
 # other integrations but no Vitec names or UUIDs.
@@ -452,6 +452,18 @@ class CaseChatTests(unittest.TestCase):
         self.assertIn(jpeg(), server.bodies[0])
         self.assertNotIn(SECRET, server.bodies[0])
 
+    def test_video_is_uploaded_compressed_as_mp4(self):
+        with tempfile.NamedTemporaryFile(suffix=".MOV") as video:
+            video.write(b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  " + SECRET)
+            video.flush()
+            small = b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00isom"
+            with mock.patch("avy_media.compress_video", return_value=small) as convert:
+                _, server = self.chat("--attach", video.name, "--to-summary")
+        convert.assert_called_once()
+        self.assertIn(b'.mp4"\r\nContent-Type: video/mp4', server.bodies[0])
+        self.assertIn(small, server.bodies[0])
+        self.assertNotIn(SECRET, server.bodies[0])
+
     def test_uncleanable_photo_stops_before_any_request(self):
         with tempfile.NamedTemporaryFile(suffix=".avif") as photo:
             photo.write(b"\x00\x00\x00\x18ftypavif" + SECRET)
@@ -466,7 +478,7 @@ class CaseChatTests(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".HEIC") as photo:
             photo.write(b"\x00\x00\x00\x14ftypheic\x00\x00\x00\x00mif1" + SECRET)
             photo.flush()
-            with mock.patch("avy.heif_to_jpeg", return_value=jpeg(exif("<", 6))) as convert:
+            with mock.patch("avy_media.heif_to_jpeg", return_value=jpeg(exif("<", 6))) as convert:
                 _, server = self.chat("--attach", photo.name, "--to-summary")
         convert.assert_called_once()
         self.assertTrue(server.bodies[0].count(b"\xff\xd8"))
